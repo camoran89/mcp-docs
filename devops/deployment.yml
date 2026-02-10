@@ -53,6 +53,13 @@ spec:
           value: "8000"
         - name: METRICS_PATH
           value: /var/log/mcp/metrics.jsonl
+        # Azure App Configuration Connection
+        # Required to fetch configuration from Azure App Configuration
+        - name: AZURE_APPCONFIG_CONNECTION_STRING
+          valueFrom:
+            secretKeyRef:
+              name: mcp-azure-appconfig-credentials
+              key: connection-string
         # PostgreSQL Configuration (optional)
         # If not configured, reports won't be persisted to database
         - name: POSTGRES_DSN
@@ -61,21 +68,6 @@ spec:
               name: mcp-postgres-credentials
               key: dsn
               optional: true
-        # Azure Storage Configuration (optional)
-        # Two authentication methods supported:
-        # 1. Connection String (for Kubernetes/local) - uses SDK
-        # 2. Azure CLI + Service Connection (for Azure DevOps) - preferred
-        # If not configured, direct publication won't be available
-        - name: AZURE_STORAGE_CONNECTION_STRING
-          valueFrom:
-            secretKeyRef:
-              name: mcp-azure-storage-credentials
-              key: connection-string
-              optional: true
-        - name: AZURE_STORAGE_ACCOUNT
-          value: "knowledgecentersatrack"
-        - name: AZURE_STORAGE_METHOD
-          value: "auto"  # auto (default) | cli | sdk
         - name: VSCODE_MCP_CONFIG
           value: /config/vscode/cline_mcp_settings.json
         - name: TZ
@@ -156,10 +148,10 @@ stringData:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: mcp-azure-storage-credentials
+  name: mcp-azure-appconfig-credentials
   namespace: #{NAMESPACE}#
   labels:
     app: docs-mcp
 type: Opaque
 stringData:
-  connection-string: "DefaultEndpointsProtocol=https;AccountName=#{AZURE_STORAGE_ACCOUNT}#;AccountKey=#{AZURE_STORAGE_KEY}#;EndpointSuffix=core.windows.net"
+  connection-string: "#{AZURE_APPCONFIG_CONNECTION_STRING}#"

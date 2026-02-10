@@ -9,13 +9,9 @@ import { RulesLoaderService } from '../../infrastructure/services/RulesLoaderSer
 import { MetricsService } from '../../infrastructure/services/MetricsService.js';
 import { UserDetectionService } from '../../infrastructure/services/UserDetectionService.js';
 import { PostgresClient } from '../../infrastructure/database/PostgresClient.js';
+import { AppConfigurationService } from '../../infrastructure/services/AppConfigurationService.js';
 import { AzureStorageService } from '../../infrastructure/services/AzureStorageService.js';
 import { MkDocsBuildService } from '../../infrastructure/services/MkDocsBuildService.js';
-import { IFileService } from '../../application/ports/IFileService.js';
-import { IComponentAnalyzerService } from '../../application/ports/IComponentAnalyzerService.js';
-import { IQualityAnalyzerService } from '../../application/ports/IQualityAnalyzerService.js';
-import { IMkDocsService } from '../../application/ports/IMkDocsService.js';
-import { IDiagramGeneratorService } from '../../application/ports/IDiagramGeneratorService.js';
 
 /**
  * NestJS module for dependency injection
@@ -58,6 +54,7 @@ import { IDiagramGeneratorService } from '../../application/ports/IDiagramGenera
     MetricsService,
     UserDetectionService,
     PostgresClient,
+    AppConfigurationService,
     AzureStorageService,
     MkDocsBuildService,
   ],
@@ -68,6 +65,7 @@ import { IDiagramGeneratorService } from '../../application/ports/IDiagramGenera
     MetricsService,
     UserDetectionService,
     PostgresClient,
+    AppConfigurationService,
     AzureStorageService,
     MkDocsBuildService,
   ],

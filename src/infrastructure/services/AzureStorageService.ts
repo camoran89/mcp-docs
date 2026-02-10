@@ -5,6 +5,7 @@ import * as path from 'path';
 import glob from 'fast-glob';
 import { exec } from 'child_process';
 import { promisify } from 'util';
+import { AppConfigurationService } from './AppConfigurationService.js';
 
 const execAsync = promisify(exec);
 
@@ -13,6 +14,9 @@ const execAsync = promisify(exec);
  * Supports two authentication methods:
  * 1. Azure CLI (--auth-mode login) - Preferred for Azure DevOps pipelines
  * 2. Connection String - For Kubernetes/local development
+ * 
+ * Configuration is loaded from Azure App Configuration if available,
+ * otherwise falls back to environment variables
  */
 @Injectable()
 export class AzureStorageService {
@@ -20,17 +24,60 @@ export class AzureStorageService {
   private storageAccount: string;
   private containerName = '$web';
   private preferredMethod: 'cli' | 'sdk' | 'auto';
+  private configInitialized = false;
 
-  constructor() {
+  constructor(private appConfigService: AppConfigurationService) {
+    // Default values from environment (fallback)
     this.connectionString = process.env.AZURE_STORAGE_CONNECTION_STRING;
     this.storageAccount = process.env.AZURE_STORAGE_ACCOUNT || 'knowledgecentersatrack';
     this.preferredMethod = (process.env.AZURE_STORAGE_METHOD as 'cli' | 'sdk' | 'auto') || 'auto';
   }
 
   /**
+   * Initialize configuration from App Configuration or environment variables
+   * Called lazily on first use
+   */
+  private async initializeConfig(): Promise<void> {
+    if (this.configInitialized) {
+      return;
+    }
+
+    // Try to load from App Configuration first
+    if (this.appConfigService.enabled()) {
+      console.log('🔄 Loading Azure Storage config from App Configuration...');
+      try {
+        const config = await this.appConfigService.getAzureStorageConfig();
+        
+        if (config.connectionString) {
+          this.connectionString = config.connectionString;
+          console.log('✅ Azure Storage connection string loaded from App Configuration');
+        }
+        
+        if (config.accountName) {
+          this.storageAccount = config.accountName;
+          console.log(`✅ Azure Storage account: ${this.storageAccount}`);
+        }
+        
+        if (config.method) {
+          this.preferredMethod = config.method;
+          console.log(`✅ Azure Storage method: ${this.preferredMethod}`);
+        }
+      } catch (error) {
+        console.error('⚠️  Failed to load config from App Configuration, using fallback values:', error);
+      }
+    } else {
+      console.log('ℹ️  Using Azure Storage config from environment variables');
+    }
+
+    this.configInitialized = true;
+  }
+
+  /**
    * Check if Azure Storage is enabled (either CLI or SDK)
    */
   async isEnabled(): Promise<boolean> {
+    await this.initializeConfig();
+    
     if (this.preferredMethod === 'cli' || this.preferredMethod === 'auto') {
       const cliAvailable = await this.isAzureCliAvailable();
       if (cliAvailable) return true;
@@ -47,6 +94,8 @@ export class AzureStorageService {
    * Get connection status without exposing credentials
    */
   async getConnectionStatus(): Promise<string> {
+    await this.initializeConfig();
+    
     const methods: string[] = [];
     
     if (await this.isAzureCliAvailable()) {
@@ -88,6 +137,8 @@ export class AzureStorageService {
     method: 'cli' | 'sdk';
   }> {
     try {
+      await this.initializeConfig();
+      
       if (!(await this.isEnabled())) {
         throw new Error('Azure Storage is not configured. Need either Azure CLI logged in or AZURE_STORAGE_CONNECTION_STRING');
       }
@@ -269,6 +320,8 @@ export class AzureStorageService {
     let filesDeleted = 0;
 
     try {
+      await this.initializeConfig();
+      
       if (!(await this.isEnabled())) {
         throw new Error('Azure Storage is not configured');
       }

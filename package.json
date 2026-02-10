@@ -26,6 +26,7 @@
     "@nestjs/common": "^10.3.0",
     "@nestjs/core": "^10.3.0",
     "@azure/storage-blob": "^12.17.0",
+    "@azure/app-configuration": "^1.5.0",
     "fast-glob": "^3.3.2",
     "js-yaml": "^4.1.0",
     "openapi-types": "^12.1.3",
