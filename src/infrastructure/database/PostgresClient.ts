@@ -5,12 +5,16 @@ import * as queries from './sql-queries.js';
 /**
  * PostgreSQL client for validation reports
  * Handles database connection, schema creation, and report persistence
+ * Following patterns from mcp-create-projects for consistency
  */
 @Injectable()
 export class PostgresClient {
   private pool: Pool | null = null;
   private dsn: string | undefined;
   private enabled: boolean;
+  private connected: boolean = false;
+  private connectionAttempts: number = 0;
+  private maxConnectionAttempts: number = 3;
 
   constructor() {
     this.dsn = process.env.POSTGRES_DSN;
@@ -19,6 +23,7 @@ export class PostgresClient {
 
   /**
    * Initialize connection pool and ensure schema exists
+   * Following async patterns from mcp-create-projects reference
    */
   async connect(): Promise<void> {
     if (!this.enabled || !this.dsn) {
@@ -26,25 +31,64 @@ export class PostgresClient {
       return;
     }
 
-    try {
-      this.pool = new Pool({
-        connectionString: this.dsn,
-        min: 1,
-        max: 5,
-        connectionTimeoutMillis: 10000,
-        idleTimeoutMillis: 30000,
-      });
+    // If already connected, don't retry
+    if (this.connected && this.pool) {
+      return;
+    }
 
-      // Test connection
-      const client = await this.pool.connect();
-      client.release();
+    while (this.connectionAttempts < this.maxConnectionAttempts && !this.connected) {
+      try {
+        this.connectionAttempts++;
+        console.log(`🔌 Attempting PostgreSQL connection (${this.connectionAttempts}/${this.maxConnectionAttempts})`);
 
-      await this.ensureSchema();
-      console.log('✅ PostgreSQL connected and schema ready');
-    } catch (error) {
-      console.error('⚠️  PostgreSQL connection failed:', error);
-      this.enabled = false;
-      this.pool = null;
+        this.pool = new Pool({
+          connectionString: this.dsn,
+          min: 2,
+          max: 10,
+          connectionTimeoutMillis: 15000,
+          idleTimeoutMillis: 60000,
+          statement_timeout: 30000,
+          query_timeout: 30000,
+        });
+
+        // Test connection with timeout
+        const client = await this.pool.connect();
+        try {
+          await client.query('SELECT 1');
+          console.log('✅ PostgreSQL connection test successful');
+          this.connected = true;
+        } finally {
+          client.release();
+        }
+
+        await this.ensureSchema();
+        console.log(`✅ PostgreSQL connected and schema ready (pool: min=2, max=10)`);
+        return;
+
+      } catch (error) {
+        console.error(`⚠️  PostgreSQL connection attempt ${this.connectionAttempts} failed:`, error);
+        
+        if (this.pool) {
+          try {
+            await this.pool.end();
+          } catch (closeError) {
+            console.error('Error closing failed pool:', closeError);
+          }
+          this.pool = null;
+        }
+
+        if (this.connectionAttempts >= this.maxConnectionAttempts) {
+          console.error('⚠️  All PostgreSQL connection attempts failed. Database operations disabled.');
+          this.enabled = false;
+          this.connected = false;
+          return;
+        }
+
+        // Wait before next attempt (exponential backoff)
+        const waitTime = Math.min(1000 * Math.pow(2, this.connectionAttempts - 1), 10000);
+        console.log(`⏳ Waiting ${waitTime}ms before next connection attempt...`);
+        await new Promise(resolve => setTimeout(resolve, waitTime));
+      }
     }
   }
 
@@ -55,6 +99,9 @@ export class PostgresClient {
     if (this.pool) {
       try {
         await this.pool.end();
+        this.pool = null;
+        this.connected = false;
+        this.connectionAttempts = 0;
         console.log('PostgreSQL connection closed');
       } catch (error) {
         console.error('Error closing PostgreSQL connection:', error);
@@ -64,28 +111,43 @@ export class PostgresClient {
 
   /**
    * Ensure database schema exists (tables, indexes, extensions)
+   * Enhanced error handling and detailed logging
    */
   private async ensureSchema(): Promise<void> {
     if (!this.pool) {
-      return;
+      throw new Error('Pool not initialized');
     }
 
     let client: PoolClient | null = null;
     try {
+      console.log('🏗️  Setting up database schema...');
       client = await this.pool.connect();
 
-      // Execute schema setup statements individually for reliability
-      await client.query(queries.CREATE_UUID_EXTENSION);
-      await client.query(queries.CREATE_VALIDATION_REPORTS_TABLE);
-      await client.query(queries.CREATE_INDEX_TIMESTAMP);
-      await client.query(queries.CREATE_INDEX_USER);
-      await client.query(queries.CREATE_INDEX_PROJECT);
-      await client.query(queries.CREATE_INDEX_MCP_NAME);
-      await client.query(queries.CREATE_INDEX_REPORT_STACK);
+      // Execute schema setup statements with individual error handling
+      const schemaSteps = [
+        { name: 'UUID Extension', query: queries.CREATE_UUID_EXTENSION },
+        { name: 'validation_reports table', query: queries.CREATE_VALIDATION_REPORTS_TABLE },
+        { name: 'timestamp index', query: queries.CREATE_INDEX_TIMESTAMP },
+        { name: 'user index', query: queries.CREATE_INDEX_USER },
+        { name: 'project index', query: queries.CREATE_INDEX_PROJECT },
+        { name: 'mcp_name index', query: queries.CREATE_INDEX_MCP_NAME },
+        { name: 'report stack index', query: queries.CREATE_INDEX_REPORT_STACK },
+        { name: 'analysis type index', query: queries.CREATE_INDEX_ANALYSIS_TYPE },
+      ];
 
-      console.log('✅ Database schema verified/created');
+      for (const step of schemaSteps) {
+        try {
+          await client.query(step.query);
+          console.log(`  ✅ ${step.name} ready`);
+        } catch (error) {
+          console.error(`  ⚠️  Failed to setup ${step.name}:`, error);
+          // Continue with other steps even if one fails
+        }
+      }
+
+      console.log('✅ Database schema setup completed');
     } catch (error) {
-      console.error('⚠️  PostgreSQL schema creation failed:', error);
+      console.error('⚠️  PostgreSQL schema setup failed:', error);
       throw error;
     } finally {
       if (client) {
@@ -96,6 +158,7 @@ export class PostgresClient {
 
   /**
    * Insert validation report into database
+   * Enhanced error handling and metrics following mcp-create-projects patterns
    * 
    * @returns UUID of inserted record if successful, null otherwise
    */
@@ -104,33 +167,63 @@ export class PostgresClient {
     user: string;
     project: string;
     mcpName: string;
+    analysisType?: string;
     report: Record<string, any>;
   }): Promise<string | null> {
-    if (!this.enabled || !this.pool) {
+    if (!this.enabled || !this.pool || !this.connected) {
+      console.log('⚠️  Database not available for report insertion');
       return null;
     }
 
     let client: PoolClient | null = null;
-    try {
-      // Parse timestamp
-      const ts = new Date(params.timestamp);
+    const startTime = Date.now();
 
-      // Convert report to JSON
-      const reportJson = JSON.stringify(params.report);
+    try {
+      // Validate timestamp format
+      const ts = new Date(params.timestamp);
+      if (isNaN(ts.getTime())) {
+        throw new Error(`Invalid timestamp format: ${params.timestamp}`);
+      }
+
+      // Prepare report with metadata (following reference patterns)
+      const reportWithMeta = {
+        ...params.report,
+        _metadata: {
+          inserted_at: new Date().toISOString(),
+          mcp_name: params.mcpName,
+          analysis_type: params.analysisType || 'unknown',
+          user: params.user,
+          project: params.project,
+        }
+      };
 
       client = await this.pool.connect();
       const result = await client.query(
         queries.INSERT_REPORT,
-        [ts, params.user, params.project, params.mcpName, reportJson],
+        [ts, params.user, params.project, params.mcpName, params.analysisType || null, JSON.stringify(reportWithMeta)],
       );
 
-      if (result.rows.length > 0) {
-        return result.rows[0].id as string;
+      const duration = Date.now() - startTime;
+      const recordId = result.rows.length > 0 ? result.rows[0].id : null;
+
+      if (recordId) {
+        console.log(`✅ Report inserted successfully (${duration}ms, ID: ${recordId.toString().substring(0, 8)}...)`);
+        return recordId as string;
+      } else {
+        console.error('⚠️  Insert query succeeded but no ID returned');
+        return null;
       }
 
-      return null;
     } catch (error) {
-      console.error('⚠️  Failed to insert report:', error);
+      const duration = Date.now() - startTime;
+      console.error(`⚠️  Failed to insert report (${duration}ms):`, error);
+      
+      // Try to reconnect if it's a connection error
+      if (this.isConnectionError(error as Error)) {
+        console.log('🔄 Connection error detected, marking for reconnection');
+        this.connected = false;
+      }
+
       return null;
     } finally {
       if (client) {
@@ -143,7 +236,73 @@ export class PostgresClient {
    * Check if PostgreSQL is enabled and connected
    */
   isEnabled(): boolean {
-    return this.enabled && this.pool !== null;
+    return this.enabled && this.connected && this.pool !== null;
+  }
+
+  /**
+   * Check if error is a connection-related error that requires reconnection
+   */
+  private isConnectionError(error: Error): boolean {
+    const connectionErrorCodes = [
+      'ECONNREFUSED',
+      'ENOTFOUND', 
+      'ECONNRESET',
+      'ETIMEDOUT',
+      'EHOSTUNREACH'
+    ];
+
+    return connectionErrorCodes.some(code => error.message.includes(code)) ||
+           error.message.includes('Connection terminated') ||
+           error.message.includes('server closed the connection');
+  }
+
+  /**
+   * Get connection pool stats for monitoring
+   */
+  getPoolStats(): {
+    totalConnections: number;
+    idleConnections: number;
+    waitingConnections: number;
+    connected: boolean;
+    enabled: boolean;
+  } | null {
+    if (!this.pool) {
+      return null;
+    }
+
+    return {
+      totalConnections: this.pool.totalCount,
+      idleConnections: this.pool.idleCount,
+      waitingConnections: this.pool.waitingCount,
+      connected: this.connected,
+      enabled: this.enabled,
+    };
+  }
+
+  /**
+   * Execute a health check query to verify connection
+   */
+  async healthCheck(): Promise<boolean> {
+    if (!this.enabled || !this.pool || !this.connected) {
+      return false;
+    }
+
+    let client: PoolClient | null = null;
+    try {
+      client = await this.pool.connect();
+      await client.query('SELECT 1');
+      return true;
+    } catch (error) {
+      console.error('Database health check failed:', error);
+      if (this.isConnectionError(error as Error)) {
+        this.connected = false;
+      }
+      return false;
+    } finally {
+      if (client) {
+        client.release();
+      }
+    }
   }
 
   /**

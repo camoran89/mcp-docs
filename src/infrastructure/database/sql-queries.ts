@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS validation_reports (
     user_name VARCHAR(255) NOT NULL,
     mcp_name VARCHAR(100) NOT NULL,
     project VARCHAR(255) NOT NULL,
-    report JSONB NOT NULL
+    analysis_type VARCHAR(100),
+    report JSONB NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
 );
 `;
 
@@ -44,15 +46,20 @@ CREATE INDEX IF NOT EXISTS idx_validation_reports_report_stack
     ON validation_reports((report->>'stack'));
 `;
 
+export const CREATE_INDEX_ANALYSIS_TYPE = `
+CREATE INDEX IF NOT EXISTS idx_validation_reports_analysis_type 
+    ON validation_reports(analysis_type);
+`;
+
 // Data manipulation queries
 export const INSERT_REPORT = `
 INSERT INTO validation_reports (
-    timestamp, user_name, project, mcp_name, report
-) VALUES ($1, $2, $3, $4, $5)
+    timestamp, user_name, project, mcp_name, analysis_type, report
+) VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING id
 `;
 
-// Query examples for documentation
+// Query examples for documentation and analytics
 export const QUERY_ALL_REPORTS = `
 SELECT 
     id,
@@ -60,9 +67,11 @@ SELECT
     user_name,
     mcp_name,
     project,
+    analysis_type,
     report->>'stack' as stack,
     report->>'stack_version' as stack_version,
-    report->>'summary' as summary
+    report->>'summary' as summary,
+    created_at
 FROM validation_reports
 ORDER BY timestamp DESC
 LIMIT 100;
@@ -90,4 +99,45 @@ export const QUERY_REPORTS_BY_STACK = `
 SELECT * FROM validation_reports 
 WHERE report->>'stack' = $1 
 ORDER BY timestamp DESC;
+`;
+
+export const QUERY_REPORTS_BY_ANALYSIS_TYPE = `
+SELECT * FROM validation_reports 
+WHERE analysis_type = $1 
+ORDER BY timestamp DESC;
+`;
+
+// Analytics queries following mcp-create-projects patterns
+export const QUERY_REPORTS_STATS = `
+SELECT 
+    COUNT(*) as total_reports,
+    COUNT(DISTINCT user_name) as unique_users,
+    COUNT(DISTINCT project) as unique_projects,
+    COUNT(DISTINCT report->>'stack') as unique_stacks,
+    MIN(timestamp) as earliest_report,
+    MAX(timestamp) as latest_report
+FROM validation_reports;
+`;
+
+export const QUERY_TOP_USERS = `
+SELECT 
+    user_name,
+    COUNT(*) as report_count,
+    MAX(timestamp) as last_report
+FROM validation_reports 
+GROUP BY user_name 
+ORDER BY report_count DESC 
+LIMIT $1;
+`;
+
+export const QUERY_TOP_STACKS = `
+SELECT 
+    report->>'stack' as stack,
+    COUNT(*) as usage_count,
+    MAX(timestamp) as last_used
+FROM validation_reports 
+WHERE report->>'stack' IS NOT NULL
+GROUP BY report->>'stack'
+ORDER BY usage_count DESC 
+LIMIT $1;
 `;

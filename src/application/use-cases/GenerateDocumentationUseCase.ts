@@ -197,6 +197,7 @@ export class GenerateDocumentationUseCase {
             user: currentUser,
             project: config.projectName,
             mcpName: 'docs-mcp',
+            analysisType: 'documentation_generation',
             report: {
               analysis_type: 'documentation_generation',
               input: {
