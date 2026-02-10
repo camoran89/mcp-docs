@@ -1,5 +1,5 @@
 # Multi-stage Dockerfile for MCP Docs Generator
-# Builds TypeScript app and includes Python/MkDocs for documentation generation
+# Builds TypeScript app - MkDocs will be installed on-demand at runtime
 
 # ============================================
 # Stage 1: Build TypeScript application
@@ -13,7 +13,7 @@ COPY package*.json ./
 COPY tsconfig*.json ./
 
 # Install all dependencies (including dev dependencies for build)
-RUN npm ci
+RUN npm install && npm cache clean --force
 
 # Copy source code
 COPY src ./src
@@ -26,31 +26,15 @@ RUN npm run build
 # ============================================
 FROM node:20-alpine AS runtime
 
-# Install Python, pip, and Azure CLI dependencies
-RUN apk add --no-cache \
-    python3 \
-    py3-pip \
-    python3-dev \
-    build-base \
-    bash \
-    curl \
-    ca-certificates \
-    # Azure CLI dependencies (optional, uncomment if needed)
-    # && curl -L https://aka.ms/InstallAzureCli | bash \
+# Install minimal dependencies (Python + pip for on-demand MkDocs installation)
+RUN apk add --no-cache python3 py3-pip bash \
     && rm -rf /var/cache/apk/*
-
-# Install MkDocs and required plugins
-RUN pip3 install --no-cache-dir \
-    mkdocs==1.5.3 \
-    mkdocs-material==9.5.3 \
-    mkdocs-mermaid2-plugin==1.1.1 \
-    pymdown-extensions==10.7
 
 WORKDIR /app
 
 # Copy package files and install production dependencies only
 COPY package*.json ./
-RUN npm ci --omit=dev --ignore-scripts
+RUN npm install --omit=dev --ignore-scripts && npm cache clean --force
 
 # Copy compiled JavaScript from builder stage
 COPY --from=builder /build/dist ./dist

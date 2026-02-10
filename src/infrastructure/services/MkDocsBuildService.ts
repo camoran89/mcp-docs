@@ -37,15 +37,18 @@ export class MkDocsBuildService {
         };
       }
 
-      // Check if mkdocs is installed
-      try {
-        await execAsync('mkdocs --version');
-      } catch {
-        return {
-          success: false,
-          siteFolder: '',
-          error: 'MkDocs is not installed. Install it with: pip install mkdocs mkdocs-material',
-        };
+      // Check if mkdocs is installed, install on-demand if not
+      if (!(await this.isMkDocsInstalled())) {
+        console.log('🔧 MkDocs not found, installing on-demand...');
+        const installResult = await this.installMkDocs();
+        if (!installResult.success) {
+          return {
+            success: false,
+            siteFolder: '',
+            error: `Failed to install MkDocs: ${installResult.error}`,
+          };
+        }
+        console.log('✅ MkDocs installed successfully');
       }
 
       // Build the site
@@ -107,6 +110,45 @@ export class MkDocsBuildService {
       return stdout.trim();
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Install MkDocs and required plugins on-demand
+   * Uses pip3 with --break-system-packages for Alpine Linux compatibility
+   */
+  async installMkDocs(): Promise<{ success: boolean; error?: string }> {
+    try {
+      const packages = [
+        'mkdocs==1.5.3',
+        'mkdocs-material==9.5.3',
+        'mkdocs-mermaid2-plugin==1.1.1',
+        'pymdown-extensions==10.7',
+      ];
+
+      const command = `pip3 install --break-system-packages --no-cache-dir ${packages.join(' ')}`;
+      
+      console.log('📦 Installing MkDocs packages...');
+      const { stdout, stderr } = await execAsync(command, {
+        maxBuffer: 10 * 1024 * 1024, // 10MB buffer
+        timeout: 300000, // 5 minutes timeout
+      });
+
+      // Verify installation
+      if (await this.isMkDocsInstalled()) {
+        return { success: true };
+      }
+
+      return {
+        success: false,
+        error: `MkDocs installation completed but verification failed. Output: ${stdout} ${stderr}`,
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return {
+        success: false,
+        error: errorMessage,
+      };
     }
   }
 }
