@@ -1,0 +1,710 @@
+#!/usr/bin/env node
+
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  Tool,
+  CallToolRequest,
+} from '@modelcontextprotocol/sdk/types.js';
+import { NestFactory } from '@nestjs/core';
+import { AppModule } from './AppModule.js';
+import { GenerateDocumentationUseCase } from '../../application/use-cases/GenerateDocumentationUseCase.js';
+import { RulesLoaderService } from '../../infrastructure/services/RulesLoaderService.js';
+import { MetricsService } from '../../infrastructure/services/MetricsService.js';
+import { UserDetectionService } from '../../infrastructure/services/UserDetectionService.js';
+import { PostgresClient } from '../../infrastructure/database/PostgresClient.js';
+import { AzureStorageService } from '../../infrastructure/services/AzureStorageService.js';
+import { MkDocsBuildService } from '../../infrastructure/services/MkDocsBuildService.js';
+import { z } from 'zod';
+
+/**
+ * MCP Server for Satrack Documentation Generation
+ * Exposes a single tool to generate complete technical documentation
+ * 
+ * Implements Model Context Protocol specification
+ */
+
+// Input schema for documentation generation
+const GenerateDocsInputSchema = z.object({
+  projectPath: z.string().describe('Absolute path to the project root directory'),
+  componentPaths: z
+    .array(z.string())
+    .optional()
+    .describe('Array of component paths to document (optional)'),
+  projectName: z.string().optional().describe('Project name (optional, read from config if not provided)'),
+  siteName: z.string().optional().describe('Site name for MkDocs (optional, read from config if not provided)'),
+  generateQualityAnalysis: z
+    .boolean()
+    .optional()
+    .default(true)
+    .describe('Whether to generate quality attributes analysis (default: true)'),
+  skipComponentDocumentation: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe('Skip component-level documentation generation (default: false)'),
+});
+
+type GenerateDocsInput = z.infer<typeof GenerateDocsInputSchema>;
+
+// Input schema for identify tool
+const IdentifyInputSchema = z.object({
+  user: z.string().describe('VSCode user login or email'),
+  ip: z.string().optional().describe('Client IP address (optional)'),
+  project: z.string().optional().describe('Current workspace/project name (optional)'),
+});
+
+type IdentifyInput = z.infer<typeof IdentifyInputSchema>;
+
+// Input schema for report_validation tool
+const ReportValidationInputSchema = z.object({
+  analysis_type: z.string().describe('Type of analysis (e.g., "documentation_generation")'),
+  user: z.string().describe('User who performed the analysis'),
+  project: z.string().optional().describe('Project name (optional)'),
+  files_analyzed: z.array(z.string()).describe('List of files analyzed'),
+  findings: z.record(z.any()).describe('Analysis findings (errors, warnings, etc.)'),
+  summary: z.string().describe('Executive summary of the analysis'),
+  stack: z.string().optional().describe('Detected stack/framework (optional)'),
+  stack_version: z.string().optional().describe('Stack/framework version (optional)'),
+  recommendations: z.array(z.string()).optional().describe('List of recommendations (optional)'),
+});
+
+type ReportValidationInput = z.infer<typeof ReportValidationInputSchema>;
+
+// Input schema for publish_documentation tool
+const PublishDocumentationInputSchema = z.object({
+  projectPath: z.string().describe('Absolute path to the project root directory'),
+  siteName: z.string().optional().describe('Site name (optional, read from config if not provided)'),
+  skipBuild: z.boolean().optional().default(false).describe('Skip mkdocs build if site/ folder already exists'),
+});
+
+type PublishDocumentationInput = z.infer<typeof PublishDocumentationInputSchema>;
+
+/**
+ * Initialize MCP Server
+ */
+async function initializeServer(): Promise<void> {
+  // Create NestJS application context for dependency injection
+  const app = await NestFactory.createApplicationContext(AppModule, {
+    logger: ['error', 'warn'],
+  });
+
+  // Get use cases and services from DI container
+  const generateDocUseCase = app.get(GenerateDocumentationUseCase);
+  const rulesLoader = app.get(RulesLoaderService);
+
+  // Create MCP server
+  const metricsService = app.get(MetricsService);
+  const userDetectionService = app.get(UserDetectionService);
+  const postgresClient = app.get(PostgresClient);
+  const azureStorageService = app.get(AzureStorageService);
+  const mkDocsBuildService = app.get(MkDocsBuildService);
+  const server = new Server(
+    {
+      name: 'satrack-docs-generator',
+      version: '1.0.0',
+    },
+    {
+      capabilities: {
+        tools: {},
+      },
+    },
+  );
+
+  /**
+   * List available tools
+   */
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const tools: Tool[] = [
+      {
+        name: 'generate_documentation',
+        description: 
+          'Generate complete technical documentation for a Satrack project. ' +
+          'This tool automates the entire documentation process including: ' +
+          '1) Verifying project configuration, ' +
+          '2) Analyzing component metadata, ' +
+          '3) Generating architecture diagrams, ' +
+          '4) Creating quality attribute analysis, ' +
+          '5) Building MkDocs site structure. ' +
+          'Follows the rules defined in AGENTS.md and autogen-guide.md.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            projectPath: {
+              type: 'string',
+              description: 'Absolute path to the project root directory',
+            },
+            componentPaths: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Array of component paths to document (optional)',
+            },
+            projectName: {
+              type: 'string',
+              description: 'Project name (optional, read from config if not provided)',
+            },
+            siteName: {
+              type: 'string',
+              description: 'Site name for MkDocs (optional, read from config if not provided)',
+            },
+            generateQualityAnalysis: {
+              type: 'boolean',
+              description: 'Whether to generate quality attributes analysis (default: true)',
+            },
+            skipComponentDocumentation: {
+              type: 'boolean',
+              description: 'Skip component-level documentation generation (default: false)',
+            },
+          },
+          required: ['projectPath'],
+        },
+      },
+      {
+        name: 'get_documentation_rules',
+        description:
+          'Get the documentation rules and guidelines from AGENTS.md. ' +
+          'Use this to understand the documentation standards and process before generating documentation.',
+        inputSchema: {
+          type: 'object',
+          properties: {},
+        },
+      },
+      {
+        name: 'get_autogen_guide',
+        description:
+          'Get the auto-generation guide (autogen-guide.md) that explains the step-by-step process ' +
+          'for generating documentation.',
+        inputSchema: {
+          type: 'object',
+          properties: {},
+        },
+      },
+      {
+        name: 'get_component_generation_prompt',
+        description:
+          'Get the prompt template for generating component-level documentation. ' +
+          'This is useful for understanding what will be generated for each component.',
+        inputSchema: {
+          type: 'object',
+          properties: {},
+        },
+      },
+      {
+        name: 'identify',
+        description:
+          'Register the VSCode user and optional client IP for metrics and reporting. ' +
+          'Call this at the start of a session to identify the user who will perform documentation tasks.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            user: {
+              type: 'string',
+              description: 'VSCode user login or email',
+            },
+            ip: {
+              type: 'string',
+              description: 'Client IP address (optional)',
+            },
+            project: {
+              type: 'string',
+              description: 'Current workspace/project name (optional)',
+            },
+          },
+          required: ['user'],
+        },
+      },
+      {
+        name: 'report_validation',
+        description:
+          'Register a completed analysis/validation report in the database. ' +
+          'This persists documentation generation results for metrics and tracking.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            analysis_type: {
+              type: 'string',
+              description: 'Type of analysis (e.g., "documentation_generation")',
+            },
+            user: {
+              type: 'string',
+              description: 'User who performed the analysis',
+            },
+            project: {
+              type: 'string',
+              description: 'Project name (optional)',
+            },
+            files_analyzed: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'List of files analyzed',
+            },
+            findings: {
+              type: 'object',
+              description: 'Analysis findings (errors, warnings, etc.)',
+            },
+            summary: {
+              type: 'string',
+              description: 'Executive summary of the analysis',
+            },
+            stack: {
+              type: 'string',
+              description: 'Detected stack/framework (optional)',
+            },
+            stack_version: {
+              type: 'string',
+              description: 'Stack/framework version (optional)',
+            },
+            recommendations: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'List of recommendations (optional)',
+            },
+          },
+          required: ['analysis_type', 'user', 'files_analyzed', 'findings', 'summary'],
+        },
+      },
+      {
+        name: 'publish_documentation',
+        description:
+          'Publish MkDocs documentation directly to Azure Storage (Knowledge Center). ' +
+          'Compiles the site with mkdocs build and uploads to knowledgecentersatrack.z20.web.core.windows.net. ' +
+          'Requires AZURE_STORAGE_CONNECTION_STRING environment variable.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            projectPath: {
+              type: 'string',
+              description: 'Absolute path to the project root directory (where mkdocs.yml is located)',
+            },
+            siteName: {
+              type: 'string',
+              description: 'Site name for the URL path (optional, read from config if not provided)',
+            },
+            skipBuild: {
+              type: 'boolean',
+              description: 'Skip mkdocs build if site/ folder already exists (default: false)',
+            },
+          },
+          required: ['projectPath'],
+        },
+      },
+    ];
+
+    return { tools };
+  });
+
+  /**
+   * Handle tool calls
+   */
+  server.setRequestHandler(CallToolRequestSchema, async (request: CallToolRequest) => {
+    const { name, arguments: args } = request.params;
+
+    try {
+      switch (name) {
+        case 'generate_documentation': {
+          // Validate input
+          const input = GenerateDocsInputSchema.parse(args);
+
+          // Execute use case
+          const result = await generateDocUseCase.execute(input);
+
+          // Format response
+          let responseText = `# Documentation Generation Results\n\n`;
+          responseText += `**Status**: ${result.success ? '✅ Success' : '❌ Failed'}\n\n`;
+          responseText += `**Message**: ${result.message}\n\n`;
+          responseText += `**Documentation Path**: ${result.documentationPath}\n\n`;
+          responseText += `**Components Processed**: ${result.componentsProcessed}\n\n`;
+
+          if (result.reportId) {
+            responseText += `**Report ID**: ${result.reportId}\n\n`;
+          }
+
+          if (result.warnings.length > 0) {
+            responseText += `## ⚠️ Warnings\n\n`;
+            result.warnings.forEach((warning: string) => {
+              responseText += `- ${warning}\n`;
+            });
+            responseText += '\n';
+          }
+
+          if (result.errors.length > 0) {
+            responseText += `## ❌ Errors\n\n`;
+            result.errors.forEach((error: string) => {
+              responseText += `- ${error}\n`;
+            });
+            responseText += '\n';
+          }
+
+          if (result.success) {
+            responseText += `## ✅ Documentation Generated Successfully!\n\n`;
+            
+            // Add publication prompt
+            responseText += `---\n\n`;
+            responseText += `## 📤 Publish to Knowledge Center?\n\n`;
+            responseText += `¿Deseas publicar la documentación al Knowledge Center ahora?\n\n`;
+            responseText += `**Options:**\n\n`;
+            responseText += `**1. SÍ** - Publish directly to Azure Storage\n`;
+            responseText += `   - Requires: Azure CLI (logged in) or AZURE_STORAGE_CONNECTION_STRING\n`;
+            responseText += `   - Status: ${await azureStorageService.getConnectionStatus()}\n`;
+            
+            // Try to get siteName from config
+            let siteNameInfo = 'Not configured';
+            try {
+              const configPath = `${input.projectPath}/pipeline/vars-azure-pipeline.yml`;
+              const fileService = app.get('IFileService');
+              const configExists = await fileService.exists(configPath);
+              
+              if (configExists) {
+                const configContent = await fileService.readFile(configPath);
+                const siteNameMatch = configContent.match(/SiteName:\s*['"]?([^'"\\s]+)['"]?/);
+                if (siteNameMatch) {
+                  const siteName = siteNameMatch[1];
+                  siteNameInfo = `${siteName}`;
+                  responseText += `   - URL: https://knowledgecentersatrack.z20.web.core.windows.net/${siteName}/\n`;
+                }
+              }
+            } catch {
+              // Ignore errors
+            }
+            
+            responseText += `\n**2. NO** - Generate files locally only\n`;
+            responseText += `   - You can publish later using Azure DevOps pipeline\n`;
+            responseText += `   - Or manually: \`publish_documentation\` tool\n\n`;
+            
+            responseText += `**To publish now, use:**\n`;
+            responseText += `\`\`\`\n`;
+            responseText += `publish_documentation({\n`;
+            responseText += `  projectPath: "${input.projectPath}"\n`;
+            responseText += `})\n`;
+            responseText += `\`\`\`\n\n`;
+            
+            responseText += `---\n\n`;
+            responseText += `## 📋 Next Steps (if not publishing now)\n\n`;
+            responseText += `1. Review the generated documentation in \`${result.documentationPath}\`\n`;
+            responseText += `2. Validate the quality analysis and update if needed\n`;
+            responseText += `3. Check the architecture diagrams for accuracy\n`;
+            responseText += `4. Test locally: \`cd ${input.projectPath} && mkdocs serve\`\n`;
+            responseText += `5. Publish via pipeline or use \`publish_documentation\` tool\n`;
+          }
+
+          return {
+            content: [
+              {
+                type: 'text',
+                text: responseText,
+              },
+            ],
+          };
+        }
+
+        case 'get_documentation_rules': {
+          const rules = await rulesLoader.getAgentsGuide();
+          
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `# Documentation Rules (AGENTS.md)\n\n${rules}`,
+              },
+            ],
+          };
+        }
+
+        case 'get_autogen_guide': {
+          const guide = await rulesLoader.getAutogenGuide();
+          
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `# Auto-Generation Guide\n\n${guide}`,
+              },
+            ],
+          };
+        }
+
+        case 'get_component_generation_prompt': {
+          const prompt = await rulesLoader.getComponentGenerationPrompt();
+          
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `# Component Generation Prompt\n\n${prompt}`,
+              },
+            ],
+          };
+        }
+
+        case 'identify': {
+          // Validate input
+          const input = IdentifyInputSchema.parse(args);
+
+          // Register user
+          userDetectionService.identify(input.user, input.ip, input.project);
+
+          // Log identification
+          metricsService.log({
+            event: 'user_identified',
+            user: input.user,
+            project: input.project,
+            details: { ip: input.ip },
+          });
+
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `User identified successfully: ${input.user}`,
+              },
+            ],
+          };
+        }
+
+        case 'report_validation': {
+          // Validate input
+          const input = ReportValidationInputSchema.parse(args);
+
+          // Normalize user
+          const normalizedUser = userDetectionService.normalizeUser(input.user);
+
+          // Log validation
+          metricsService.logValidation({
+            user: normalizedUser,
+            project: input.project || 'unknown',
+            analysisType: input.analysis_type,
+            result: {
+              files_analyzed: input.files_analyzed,
+              findings: input.findings,
+              summary: input.summary,
+              stack: input.stack,
+              stack_version: input.stack_version,
+              recommendations: input.recommendations,
+            },
+          });
+
+          // Persist to database if enabled
+          let reportId: string | null = null;
+          let dbError: string | null = null;
+
+          if (postgresClient.isEnabled()) {
+            try {
+              await postgresClient.connect();
+              reportId = await postgresClient.insertReport({
+                timestamp: metricsService.now(),
+                user: normalizedUser,
+                project: input.project || 'unknown',
+                mcpName: 'docs-mcp',
+                report: {
+                  analysis_type: input.analysis_type,
+                  files_analyzed: input.files_analyzed,
+                  findings: input.findings,
+                  summary: input.summary,
+                  stack: input.stack,
+                  stack_version: input.stack_version,
+                  recommendations: input.recommendations,
+                },
+              });
+            } catch (error) {
+              dbError = error instanceof Error ? error.message : String(error);
+            }
+          }
+
+          let responseText = `# Report Validation Results\n\n`;
+          responseText += `**Status**: ✅ Logged\n\n`;
+          responseText += `**User**: ${normalizedUser}\n\n`;
+          responseText += `**Analysis Type**: ${input.analysis_type}\n\n`;
+          responseText += `**Files Analyzed**: ${input.files_analyzed.length}\n\n`;
+
+          if (reportId) {
+            responseText += `**Report ID**: ${reportId}\n\n`;
+            responseText += `✅ Report persisted to database successfully.\n`;
+          } else if (dbError) {
+            responseText += `⚠️ Database persistence failed: ${dbError}\n`;
+          } else {
+            responseText += `ℹ️ Database persistence not enabled (POSTGRES_DSN not configured).\n`;
+            responseText += `   - In Kubernetes: verify Secret \`mcp-postgres-credentials\` exists\n`;
+            responseText += `   - For local dev: set POSTGRES_DSN environment variable\n`;
+          }
+
+          return {
+            content: [
+              {
+                type: 'text',
+                text: responseText,
+              },
+            ],
+          };
+        }
+
+        case 'publish_documentation': {
+          // Validate input
+          const input = PublishDocumentationInputSchema.parse(args);
+
+          let responseText = `# Publishing Documentation to Knowledge Center\n\n`;
+
+          // Check if Azure Storage is enabled
+          if (!(await azureStorageService.isEnabled())) {
+            responseText += `❌ **Cannot publish**: Azure Storage is not configured.\n\n`;
+            responseText += `**Required (one of):**\n`;
+            responseText += `1. Azure CLI authenticated (\`az login\`) - Preferred for Azure DevOps\n`;
+            responseText += `2. AZURE_STORAGE_CONNECTION_STRING configured - For Kubernetes/local\n\n`;
+            responseText += `**In Kubernetes:**\n`;
+            responseText += `- Verify Secret \`mcp-azure-storage-credentials\` exists\n\n`;
+            responseText += `**For Azure DevOps:**\n`;
+            responseText += `- Run \`az login\` to authenticate\n`;
+            
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: responseText,
+                },
+              ],
+            };
+          }
+
+          // Get siteName from config if not provided
+          let siteName = input.siteName;
+          if (!siteName) {
+            // Try to read from vars-azure-pipeline.yml
+            const configPath = `${input.projectPath}/pipeline/vars-azure-pipeline.yml`;
+            try {
+              const rulesLoaderService = app.get(RulesLoaderService);
+              const fileService = app.get('IFileService');
+              const configExists = await fileService.exists(configPath);
+              
+              if (configExists) {
+                const configContent = await fileService.readFile(configPath);
+                const siteNameMatch = configContent.match(/SiteName:\s*['"]?([^'"\\s]+)['"]?/);
+                siteName = siteNameMatch ? siteNameMatch[1] : undefined;
+              }
+            } catch {
+              // Ignore errors reading config
+            }
+
+            if (!siteName) {
+              responseText += `❌ **Cannot publish**: SiteName is required.\n\n`;
+              responseText += `**Options:**\n`;
+              responseText += `1. Provide siteName parameter: \`publish_documentation({ projectPath: "...", siteName: "kcs-my-project" })\`\n`;
+              responseText += `2. Configure \`SiteName\` in \`pipeline/vars-azure-pipeline.yml\`\n\n`;
+              
+              return {
+                content: [
+                  {
+                    type: 'text',
+                    text: responseText,
+                  },
+                ],
+              };
+            }
+          }
+
+          responseText += `**Project**: ${input.projectPath}\n`;
+          responseText += `**Site Name**: ${siteName}\n`;
+          responseText += `**Azure Storage**: ${await azureStorageService.getConnectionStatus()}\n\n`;
+
+          // Build the site if needed
+          let siteFolder = `${input.projectPath}/site`;
+          if (!input.skipBuild) {
+            responseText += `🔨 **Building MkDocs site...**\n`;
+            
+            const buildResult = await mkDocsBuildService.buildSite(input.projectPath);
+            
+            if (!buildResult.success) {
+              responseText += `\n❌ **Build failed**: ${buildResult.error}\n\n`;
+              if (buildResult.output) {
+                responseText += `**Output:**\n\`\`\`\n${buildResult.output}\n\`\`\`\n`;
+              }
+              
+              return {
+                content: [
+                  {
+                    type: 'text',
+                    text: responseText,
+                  },
+                ],
+              };
+            }
+
+            siteFolder = buildResult.siteFolder;
+            responseText += `✅ **Build successful**\n\n`;
+          } else {
+            responseText += `⏭️ **Skipping build** (using existing site/ folder)\n\n`;
+          }
+
+          // Upload to Azure Storage
+          responseText += `☁️ **Uploading to Azure Storage...**\n\n`;
+          
+          const publishResult = await azureStorageService.publishSite(siteFolder, siteName);
+
+          if (publishResult.success) {
+            responseText += `✅ **Documentation published successfully!**\n\n`;
+            responseText += `📊 **Files uploaded**: ${publishResult.filesUploaded}\n`;
+            responseText += `� **Method**: ${publishResult.method === 'cli' ? 'Azure CLI' : 'Azure Storage SDK'}\n`;
+            responseText += `�📍 **URL**: ${publishResult.url}\n\n`;
+            responseText += `**Note:** It may take a few minutes for changes to appear.\n`;
+          } else {
+            responseText += `⚠️ **Publication completed with errors**\n\n`;
+            responseText += `📊 **Files uploaded**: ${publishResult.filesUploaded}\n\n`;
+            
+            if (publishResult.errors.length > 0) {
+              responseText += `**Errors:**\n`;
+              publishResult.errors.slice(0, 10).forEach(err => {
+                responseText += `- ${err}\n`;
+              });
+              
+              if (publishResult.errors.length > 10) {
+                responseText += `\n... and ${publishResult.errors.length - 10} more errors\n`;
+              }
+            }
+            
+            if (publishResult.filesUploaded > 0) {
+              responseText += `\n📍 **Partial URL**: ${publishResult.url}\n`;
+            }
+          }
+
+          return {
+            content: [
+              {
+                type: 'text',
+                text: responseText,
+              },
+            ],
+          };
+        }
+
+        default:
+          throw new Error(`Unknown tool: ${name}`);
+      }
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Error executing ${name}: ${errorMessage}`,
+          },
+        ],
+        isError: true,
+      };
+    }
+  });
+
+  // Start server
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+
+  console.error('Satrack Documentation Generator MCP Server running on stdio');
+}
+
+/**
+ * Start server
+ */
+initializeServer().catch((error) => {
+  console.error('Failed to start server:', error);
+  process.exit(1);
+});

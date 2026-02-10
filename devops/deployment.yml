@@ -1,0 +1,165 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docs-mcp
+  namespace: #{NAMESPACE}#
+  labels:
+    app: docs-mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: docs-mcp
+  template:
+    metadata:
+      labels:
+        app: docs-mcp
+    spec:
+      imagePullSecrets:
+      - name: registrosatrack
+      tolerations:
+      - key: "kubernetes.azure.com/scalesetpriority"
+        operator: "Equal"
+        value: "spot"
+        effect: "NoSchedule"
+      initContainers:
+      - name: extract-rules
+        image: busybox:1.35
+        command: ['sh', '-c']
+        args:
+        - |
+          echo "Extracting rules.tar.gz to /app/rules..."
+          tar -xzf /tmp/rules/rules.tar.gz -C /app/rules
+          echo "Rules extracted successfully"
+          ls -la /app/rules/
+        volumeMounts:
+        - name: rules-config
+          mountPath: /tmp/rules
+          readOnly: true
+        - name: rules-volume
+          mountPath: /app/rules
+      containers:
+      - name: docs-mcp
+        image: #{acrName}#/#{imageName}#:#{imageTag}#
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: RULES_DIR
+          value: /app/rules
+        - name: AGENTS_PATH
+          value: /app/rules/AGENTS.md
+        - name: MCP_HOST
+          value: "0.0.0.0"
+        - name: MCP_PORT
+          value: "8000"
+        - name: METRICS_PATH
+          value: /var/log/mcp/metrics.jsonl
+        # PostgreSQL Configuration (optional)
+        # If not configured, reports won't be persisted to database
+        - name: POSTGRES_DSN
+          valueFrom:
+            secretKeyRef:
+              name: mcp-postgres-credentials
+              key: dsn
+              optional: true
+        # Azure Storage Configuration (optional)
+        # Two authentication methods supported:
+        # 1. Connection String (for Kubernetes/local) - uses SDK
+        # 2. Azure CLI + Service Connection (for Azure DevOps) - preferred
+        # If not configured, direct publication won't be available
+        - name: AZURE_STORAGE_CONNECTION_STRING
+          valueFrom:
+            secretKeyRef:
+              name: mcp-azure-storage-credentials
+              key: connection-string
+              optional: true
+        - name: AZURE_STORAGE_ACCOUNT
+          value: "knowledgecentersatrack"
+        - name: AZURE_STORAGE_METHOD
+          value: "auto"  # auto (default) | cli | sdk
+        - name: VSCODE_MCP_CONFIG
+          value: /config/vscode/cline_mcp_settings.json
+        - name: TZ
+          value: America/Bogota
+        ports:
+        - containerPort: 8000
+          name: http
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        volumeMounts:
+        - name: rules-volume
+          mountPath: /app/rules
+          readOnly: true
+        - name: vscode-config
+          mountPath: /config/vscode
+          readOnly: true
+        - name: metrics-volume
+          mountPath: /var/log/mcp
+      volumes:
+      - name: rules-config
+        configMap:
+          name: mcp-docs-rules
+      - name: rules-volume
+        emptyDir: {}
+      - name: vscode-config
+        configMap:
+          name: vscode-mcp-config
+          optional: true
+      - name: metrics-volume
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docs-mcp-service
+  namespace: #{NAMESPACE}#
+  labels:
+    app: docs-mcp
+spec:
+  selector:
+    app: docs-mcp
+  ports:
+  - port: 8000
+    targetPort: 8000
+    protocol: TCP
+    name: http
+  type: ClusterIP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vscode-mcp-config
+  namespace: #{NAMESPACE}#
+  labels:
+    app: docs-mcp
+data:
+  cline_mcp_settings.json: |
+    {
+      "mcpServers": {}
+    }
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mcp-postgres-credentials
+  namespace: #{NAMESPACE}#
+  labels:
+    app: docs-mcp
+type: Opaque
+stringData:
+  dsn: "postgresql://#{POSTGRES_USER}#:#{POSTGRES_PASSWORD}#@#{POSTGRES_HOST}#:#{POSTGRES_PORT}#/#{POSTGRES_DB}#"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mcp-azure-storage-credentials
+  namespace: #{NAMESPACE}#
+  labels:
+    app: docs-mcp
+type: Opaque
+stringData:
+  connection-string: "DefaultEndpointsProtocol=https;AccountName=#{AZURE_STORAGE_ACCOUNT}#;AccountKey=#{AZURE_STORAGE_KEY}#;EndpointSuffix=core.windows.net"

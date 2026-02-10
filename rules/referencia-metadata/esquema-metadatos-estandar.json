@@ -1,0 +1,1003 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://satrack.com/schemas/component-metadata.json",
+  "title": "Esquema de Metadatos Estándar para Componentes",
+  "description": "Esquema unificado para metadatos de componentes (APIs, UI, Workers, Jobs, etc.)",
+  "type": "object",
+  "required": [
+    "nombre_componente",
+    "tipo_componente",
+    "responsabilidad_primaria",
+    "tecnologias_clave",
+    "version"
+  ],
+  "properties": {
+    "nombre_componente": {
+      "type": "string",
+      "description": "Nombre único del componente (usado para tracing y documentación)",
+      "pattern": "^[a-z0-9-]+$",
+      "examples": ["predrive-checklist-api", "predrive-checklist-pwa", "notification-worker"]
+    },
+    "tipo_componente": {
+      "type": "string",
+      "enum": [
+        "api",
+        "frontend",
+        "pwa",
+        "mobile",
+        "worker",
+        "job",
+        "service",
+        "library",
+        "microfrontend",
+        "batch",
+        "scheduler",
+        "event-processor",
+        "gateway",
+        "database",
+        "cache",
+        "queue",
+        "storage"
+      ],
+      "description": "Tipo de componente según su función principal"
+    },
+    "version": {
+      "type": "string",
+      "description": "Versión actual del componente (semver recomendado)",
+      "examples": ["1.0.0", "2.3.1", "0.7.0"]
+    },
+    "responsabilidad_primaria": {
+      "type": "string",
+      "description": "Descripción clara y concisa de la responsabilidad principal del componente",
+      "minLength": 20,
+      "maxLength": 500
+    },
+    "descripcion_detallada": {
+      "type": "string",
+      "description": "Descripción detallada del componente, funcionalidades principales y casos de uso"
+    },
+    "tecnologias_clave": {
+      "type": "array",
+      "description": "Lista de tecnologías principales utilizadas con versiones cuando aplique",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "examples": [
+        [".NET 7.0", "ASP.NET Core Web API", "Entity Framework Core 7.0"],
+        ["Angular 12.2.0", "TypeScript 4.3.5", "Angular Material 13.2.4"]
+      ]
+    },
+    "patrones_arquitectonicos_usados": {
+      "type": "array",
+      "description": "Patrones arquitectónicos y de diseño implementados en el componente",
+      "items": {
+        "type": "string"
+      },
+      "examples": [
+        ["Clean Architecture", "Repository Pattern", "Dependency Injection", "CQRS"],
+        ["Component-Based Architecture", "Service Layer Pattern", "Observer Pattern"]
+      ]
+    },
+    "usuarios": {
+      "type": "array",
+      "description": "Tipos de usuarios que interactúan con el componente (aplicable principalmente para UI)",
+      "items": {
+        "type": "string"
+      },
+      "examples": [["Conductor", "Administrador", "Analista"]]
+    },
+    "endpoints_principales": {
+      "type": "array",
+      "description": "Endpoints principales expuestos (aplicable para APIs y servicios)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "metodo": {
+            "type": "string",
+            "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
+          },
+          "ruta": {
+            "type": "string",
+            "description": "Ruta del endpoint (puede incluir parámetros)",
+            "examples": ["/api/enlisment", "/api/vehicles/{serviceCode}"]
+          },
+          "descripcion": {
+            "type": "string",
+            "description": "Descripción de la funcionalidad del endpoint"
+          },
+          "version": {
+            "type": "string",
+            "description": "Versión del endpoint si aplica versionado",
+            "examples": ["v1", "v2"]
+          },
+          "autenticacion_requerida": {
+            "type": "boolean",
+            "default": true
+          },
+          "autorizacion": {
+            "type": "array",
+            "description": "Roles o permisos requeridos",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["metodo", "ruta", "descripcion"]
+      }
+    },
+    "componentes_principales": {
+      "type": "array",
+      "description": "Componentes principales del sistema (aplicable para UI/Frontend)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "description": "Nombre del componente"
+          },
+          "descripcion": {
+            "type": "string",
+            "description": "Descripción de la funcionalidad del componente"
+          },
+          "ruta": {
+            "type": "string",
+            "description": "Ruta del componente si aplica",
+            "examples": ["/home", "/login", "/dashboard"]
+          }
+        },
+        "required": ["nombre", "descripcion"]
+      }
+    },
+    "servicios_principales": {
+      "type": "array",
+      "description": "Servicios principales del componente (aplicable para todos los tipos)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "description": "Nombre del servicio"
+          },
+          "descripcion": {
+            "type": "string",
+            "description": "Descripción de la responsabilidad del servicio"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": ["business", "data", "integration", "utility", "infrastructure"],
+            "description": "Tipo de servicio según su responsabilidad"
+          }
+        },
+        "required": ["nombre", "descripcion"]
+      }
+    },
+    "jobs_tareas": {
+      "type": "array",
+      "description": "Jobs o tareas programadas (aplicable para Workers, Jobs, Schedulers)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "description": "Nombre del job/tarea"
+          },
+          "descripcion": {
+            "type": "string",
+            "description": "Descripción de la funcionalidad del job"
+          },
+          "frecuencia": {
+            "type": "string",
+            "description": "Frecuencia de ejecución (cron expression o descripción)",
+            "examples": ["0 */5 * * * *", "Cada 5 minutos", "Diario a las 2:00 AM"]
+          },
+          "timeout": {
+            "type": "string",
+            "description": "Timeout máximo de ejecución",
+            "examples": ["30s", "5m", "1h"]
+          },
+          "retry_policy": {
+            "type": "object",
+            "properties": {
+              "max_attempts": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "backoff_strategy": {
+                "type": "string",
+                "enum": ["exponential", "linear", "fixed"],
+                "default": "exponential"
+              },
+              "initial_delay": {
+                "type": "string",
+                "examples": ["1s", "5s"]
+              }
+            }
+          }
+        },
+        "required": ["nombre", "descripcion", "frecuencia"]
+      }
+    },
+    "modelos_interfaces": {
+      "type": "array",
+      "description": "Modelos de datos e interfaces principales (aplicable para todos los tipos)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "nombre": {
+            "type": "string",
+            "description": "Nombre del modelo/interfaz"
+          },
+          "descripcion": {
+            "type": "string",
+            "description": "Descripción del modelo y su propósito"
+          },
+          "tipo": {
+            "type": "string",
+            "enum": ["entity", "dto", "viewmodel", "request", "response", "event", "command", "query"],
+            "description": "Tipo de modelo según su uso"
+          }
+        },
+        "required": ["nombre", "descripcion"]
+      }
+    },
+    "integraciones_externas": {
+      "type": "object",
+      "description": "Integraciones con sistemas externos",
+      "properties": {
+        "bases_de_datos": {
+          "type": "array",
+          "description": "Bases de datos utilizadas",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "string",
+                "description": "Nombre de la base de datos"
+              },
+              "servidor": {
+                "type": "string",
+                "description": "Servidor o connection string"
+              },
+              "tipo": {
+                "type": "string",
+                "enum": ["SQL Server", "PostgreSQL", "MySQL", "MongoDB", "Cosmos DB", "Redis", "Elasticsearch", "SQL Server Azure", "Azure SQL Database"],
+                "description": "Tipo de base de datos"
+              },
+              "ambiente": {
+                "type": "string",
+                "enum": ["Development", "Test", "Staging", "Production", "Development/Test"],
+                "description": "Ambiente donde se utiliza"
+              },
+              "uso": {
+                "type": "string",
+                "description": "Descripción del uso de la base de datos"
+              }
+            },
+            "required": ["nombre", "tipo"]
+          }
+        },
+        "almacenamiento": {
+          "type": "array",
+          "description": "Recursos de almacenamiento (cloud o on-premise)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "string",
+                "description": "Nombre del recurso de almacenamiento"
+              },
+              "tipo": {
+                "type": "string",
+                "description": "Tipo de almacenamiento (ej: Blob Storage, S3, Cloud Storage, Local)",
+                "examples": ["Blob Storage", "S3", "Cloud Storage", "Table Storage", "File Storage", "Queue Storage", "Local"]
+              },
+              "ambiente": {
+                "type": "string",
+                "enum": ["Development", "Test", "Staging", "Production", "Development/Test"]
+              },
+              "uso": {
+                "type": "string",
+                "description": "Descripción del uso del almacenamiento"
+              }
+            },
+            "required": ["nombre", "tipo"]
+          }
+        },
+        "apis_externas": {
+          "type": "array",
+          "description": "APIs externas consumidas",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "string",
+                "description": "Nombre de la API externa"
+              },
+              "url_test": {
+                "type": "string",
+                "format": "uri",
+                "description": "URL del ambiente de test"
+              },
+              "url_prod": {
+                "type": "string",
+                "format": "uri",
+                "description": "URL del ambiente de producción"
+              },
+              "endpoints": {
+                "type": "array",
+                "description": "Endpoints principales consumidos",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "version": {
+                "type": "string",
+                "description": "Versión de la API si aplica"
+              },
+              "autenticacion": {
+                "type": "string",
+                "description": "Tipo de autenticación requerida",
+                "examples": ["OAuth2", "API Key", "Bearer Token", "Basic Auth"]
+              }
+            },
+            "required": ["nombre"]
+          }
+        },
+        "servicios_identidad": {
+          "type": "array",
+          "description": "Servicios de autenticación y autorización",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "string",
+                "examples": ["Keycloak", "Azure AD", "Auth0", "Okta"]
+              },
+              "url_test": {
+                "type": "string",
+                "format": "uri"
+              },
+              "url_prod": {
+                "type": "string",
+                "format": "uri"
+              },
+              "realm": {
+                "type": "string",
+                "description": "Realm o tenant si aplica"
+              },
+              "client_id": {
+                "type": "string",
+                "description": "Client ID de la aplicación"
+              },
+              "grant_type": {
+                "type": "string",
+                "enum": ["password", "client_credentials", "authorization_code", "implicit"],
+                "description": "Tipo de grant OAuth2"
+              }
+            },
+            "required": ["nombre"]
+          }
+        },
+        "colas_mensajeria": {
+          "type": "array",
+          "description": "Colas de mensajería y event buses (aplicable para Workers, Event Processors)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "string",
+                "description": "Nombre de la cola o topic"
+              },
+              "tipo": {
+                "type": "string",
+                "description": "Tipo de cola o mensajería (ej: Service Bus, SQS, Pub/Sub, RabbitMQ, Kafka)",
+                "examples": ["Azure Service Bus", "AWS SQS", "GCP Pub/Sub", "RabbitMQ", "Kafka", "Azure Event Hub", "Azure Queue Storage", "Redis Pub/Sub"]
+              },
+              "topics": {
+                "type": "array",
+                "description": "Topics o colas específicas",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "ambiente": {
+                "type": "string",
+                "enum": ["Development", "Test", "Staging", "Production"]
+              },
+              "uso": {
+                "type": "string",
+                "description": "Descripción del uso de la cola"
+              }
+            },
+            "required": ["nombre", "tipo"]
+          }
+        },
+        "cache": {
+          "type": "array",
+          "description": "Sistemas de caché utilizados",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "string",
+                "description": "Nombre del recurso de caché"
+              },
+              "tipo": {
+                "type": "string",
+                "description": "Tipo de caché (ej: Redis, In-Memory, Distributed Cache)",
+                "examples": ["Redis", "In-Memory", "Distributed Cache", "Azure Cache for Redis", "AWS ElastiCache", "GCP Memorystore"]
+              },
+              "ambiente": {
+                "type": "string",
+                "enum": ["Development", "Test", "Staging", "Production"]
+              },
+              "uso": {
+                "type": "string",
+                "description": "Descripción del uso del caché"
+              }
+            },
+            "required": ["nombre", "tipo"]
+          }
+        }
+      }
+    },
+    "versionado_api": {
+      "type": "object",
+      "description": "Información de versionado de API (aplicable para APIs)",
+      "properties": {
+        "version_actual": {
+          "type": "string",
+          "description": "Versiones actuales soportadas",
+          "examples": ["v1.0", "v1.0, v2.0", "v2.3"]
+        },
+        "metodo_versionado": {
+          "type": "string",
+          "description": "Método de versionado utilizado",
+          "examples": ["URL Segment", "Query String", "Header", "URL Segment, Query String"]
+        },
+        "deprecacion_politica": {
+          "type": "string",
+          "description": "Política de deprecación de versiones"
+        }
+      }
+    },
+    "caracteristicas_pwa": {
+      "type": "object",
+      "description": "Características específicas de PWA (aplicable solo para PWAs)",
+      "properties": {
+        "service_worker": {
+          "type": "object",
+          "properties": {
+            "habilitado": {
+              "type": "boolean"
+            },
+            "configuracion": {
+              "type": "string",
+              "description": "Archivo de configuración del service worker"
+            },
+            "cache_strategy": {
+              "type": "string",
+              "enum": ["freshness", "performance", "network-first", "cache-first", "network-only", "cache-only"],
+              "description": "Estrategia de caché utilizada"
+            },
+            "cache_max_age": {
+              "type": "string",
+              "examples": ["2d", "1h", "30m"]
+            },
+            "cache_max_size": {
+              "type": "integer",
+              "description": "Tamaño máximo del caché en MB"
+            },
+            "timeout": {
+              "type": "string",
+              "examples": ["5s", "10s"]
+            }
+          }
+        },
+        "offline_support": {
+          "type": "object",
+          "properties": {
+            "base_datos_local": {
+              "type": "string",
+              "examples": ["PouchDB", "IndexedDB", "localStorage"]
+            },
+            "sincronizacion_automatica": {
+              "type": "boolean"
+            },
+            "almacenamiento_local": {
+              "type": "string",
+              "examples": ["localStorage", "sessionStorage", "IndexedDB"]
+            },
+            "capacidad_offline": {
+              "type": "string",
+              "description": "Descripción de la capacidad offline"
+            }
+          }
+        },
+        "manifest": {
+          "type": "object",
+          "properties": {
+            "archivo": {
+              "type": "string",
+              "examples": ["manifest.webmanifest", "manifest.json"]
+            },
+            "instalable": {
+              "type": "boolean"
+            },
+            "modo_standalone": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "internacionalizacion": {
+      "type": "object",
+      "description": "Configuración de internacionalización (aplicable principalmente para UI)",
+      "properties": {
+        "idiomas_soportados": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z]{2}$"
+          },
+          "examples": [["es", "en"], ["es", "en", "pt"]]
+        },
+        "archivos_traduccion": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "examples": [["assets/i18n/es.json", "assets/i18n/en.json"]]
+        },
+        "libreria": {
+          "type": "string",
+          "examples": ["ngx-translate", "i18next", "react-i18next"]
+        },
+        "idioma_por_defecto": {
+          "type": "string",
+          "pattern": "^[a-z]{2}$",
+          "default": "es"
+        }
+      }
+    },
+    "seguridad": {
+      "type": "array",
+      "description": "Medidas de seguridad implementadas",
+      "items": {
+        "type": "string"
+      },
+      "examples": [
+        ["Keycloak OAuth2", "Bearer Token Authentication", "CORS Policy", "HTTPS Redirection"],
+        ["JWT Token Authentication", "Route Guards", "Input Validation", "XSS Protection"]
+      ]
+    },
+    "validaciones_personalizadas": {
+      "type": "array",
+      "description": "Validaciones personalizadas implementadas (aplicable principalmente para UI)",
+      "items": {
+        "type": "string"
+      }
+    },
+    "build_deployment": {
+      "type": "object",
+      "description": "Configuración de build y despliegue",
+      "properties": {
+        "docker": {
+          "type": "object",
+          "properties": {
+            "base_image": {
+              "type": "string",
+              "examples": ["node:10.13.0-slim", "mcr.microsoft.com/dotnet/aspnet:7.0"]
+            },
+            "web_server": {
+              "type": "string",
+              "examples": ["nginx:1.15.0-alpine", "IIS"]
+            },
+            "multi_stage_build": {
+              "type": "boolean"
+            }
+          }
+        },
+        "build_configurations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["development", "staging", "test", "production"]
+          }
+        },
+        "optimizaciones": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "examples": [
+            ["AOT Compilation", "Tree Shaking", "Code Splitting", "Bundle Optimization"],
+            ["Docker Layer Caching", "Multi-stage Build", "Image Optimization"]
+          ]
+        },
+        "ci_cd": {
+          "type": "object",
+          "properties": {
+            "plataforma": {
+              "type": "string",
+              "description": "Plataforma de CI/CD utilizada",
+              "examples": ["Azure DevOps", "GitHub Actions", "Jenkins", "GitLab CI", "CircleCI", "AWS CodePipeline", "GCP Cloud Build"],
+              "default": "Azure DevOps"
+            },
+            "pipeline_url": {
+              "type": "string",
+              "format": "uri",
+              "description": "URL del pipeline de CI/CD"
+            },
+            "build_definition_id": {
+              "type": "string",
+              "description": "ID de la definición de build"
+            }
+          }
+        }
+      }
+    },
+    "testing": {
+      "type": "object",
+      "description": "Configuración de testing",
+      "properties": {
+        "unit_testing": {
+          "type": "string",
+          "examples": ["Jasmine + Karma", "Jest", "xUnit", "NUnit"]
+        },
+        "integration_testing": {
+          "type": "string",
+          "examples": ["Protractor", "Cypress", "Selenium", "Postman"]
+        },
+        "e2e_testing": {
+          "type": "string",
+          "examples": ["Protractor", "Cypress", "Playwright"]
+        },
+        "coverage": {
+          "type": "string",
+          "examples": ["Istanbul", "Coverlet", "JaCoCo"]
+        },
+        "coverage_porcentaje": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Porcentaje de cobertura de código"
+        },
+        "linting": {
+          "type": "string",
+          "examples": ["TSLint + Codelyzer", "ESLint", "StyleCop"]
+        }
+      }
+    },
+    "monitoreo_logging": {
+      "type": "array",
+      "description": "Herramientas y configuraciones de monitoreo y logging",
+      "items": {
+        "type": "string"
+      },
+      "examples": [
+        ["Application Insights", "Health Checks", "Structured Logging", "Performance Monitoring"],
+        ["Console Logging", "Error Handling", "Service Worker Logs"]
+      ]
+    },
+    "observabilidad": {
+      "type": "object",
+      "description": "Configuración de observabilidad",
+      "properties": {
+        "logging": {
+          "type": "object",
+          "properties": {
+            "framework": {
+              "type": "string",
+              "examples": ["Serilog", "NLog", "Log4Net", "Winston"]
+            },
+            "nivel": {
+              "type": "string",
+              "enum": ["Trace", "Debug", "Information", "Warning", "Error", "Critical"],
+              "default": "Information"
+            },
+            "estructurado": {
+              "type": "boolean",
+              "description": "Si utiliza logging estructurado"
+            }
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "herramienta": {
+              "type": "string",
+              "examples": ["Application Insights", "Prometheus", "Datadog", "New Relic"]
+            },
+            "custom_metrics": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "tracing": {
+          "type": "object",
+          "properties": {
+            "habilitado": {
+              "type": "boolean"
+            },
+            "herramienta": {
+              "type": "string",
+              "examples": ["Application Insights", "Jaeger", "Zipkin", "OpenTelemetry"]
+            },
+            "distributed_tracing": {
+              "type": "boolean"
+            }
+          }
+        },
+        "alerting": {
+          "type": "object",
+          "properties": {
+            "herramienta": {
+              "type": "string",
+              "examples": ["Application Insights", "Azure Monitor", "PagerDuty", "OpsGenie"]
+            },
+            "alertas_configuradas": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "infraestructura": {
+      "type": "object",
+      "description": "Información de infraestructura y despliegue",
+      "properties": {
+        "plataforma": {
+          "type": "string",
+          "enum": ["Azure", "AWS", "GCP", "On-Premise", "Hybrid"],
+          "default": "Azure"
+        },
+        "servicios": {
+          "type": "array",
+          "description": "Servicios de cloud o infraestructura utilizados",
+          "items": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "string",
+                "description": "Nombre del servicio",
+                "examples": ["App Service", "Azure Functions", "AWS Lambda", "GCP Cloud Functions", "Kubernetes", "Docker"]
+              },
+              "tipo": {
+                "type": "string",
+                "enum": ["Compute", "Storage", "Database", "Messaging", "Monitoring", "Networking", "Security"],
+                "description": "Categoría del servicio"
+              },
+              "ambiente": {
+                "type": "string",
+                "enum": ["Development", "Test", "Staging", "Production", "Development/Test"],
+                "description": "Ambiente donde se utiliza"
+              }
+            },
+            "required": ["nombre", "tipo"]
+          }
+        },
+        "escalabilidad": {
+          "type": "object",
+          "properties": {
+            "auto_scaling": {
+              "type": "boolean"
+            },
+            "min_instances": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_instances": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "escalabilidad_tipo": {
+              "type": "string",
+              "enum": ["horizontal", "vertical", "ambos"],
+              "description": "Tipo de escalabilidad soportada"
+            }
+          }
+        },
+        "alta_disponibilidad": {
+          "type": "object",
+          "properties": {
+            "habilitada": {
+              "type": "boolean"
+            },
+            "redundancia": {
+              "type": "string",
+              "enum": ["zonal", "regional", "geografica"],
+              "description": "Tipo de redundancia implementada"
+            },
+            "sla": {
+              "type": "string",
+              "examples": ["99.9%", "99.95%", "99.99%"]
+            }
+          }
+        }
+      }
+    },
+    "resiliencia": {
+      "type": "object",
+      "description": "Patrones y configuraciones de resiliencia",
+      "properties": {
+        "circuit_breaker": {
+          "type": "object",
+          "properties": {
+            "habilitado": {
+              "type": "boolean"
+            },
+            "herramienta": {
+              "type": "string",
+              "examples": ["Polly", "Hystrix", "Resilience4j"]
+            },
+            "threshold": {
+              "type": "integer",
+              "description": "Umbral de fallos antes de abrir el circuito"
+            },
+            "timeout": {
+              "type": "string",
+              "examples": ["30s", "1m"]
+            }
+          }
+        },
+        "retry": {
+          "type": "object",
+          "properties": {
+            "habilitado": {
+              "type": "boolean"
+            },
+            "max_attempts": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "backoff_strategy": {
+              "type": "string",
+              "enum": ["exponential", "linear", "fixed"],
+              "default": "exponential"
+            }
+          }
+        },
+        "health_checks": {
+          "type": "object",
+          "properties": {
+            "habilitados": {
+              "type": "boolean"
+            },
+            "endpoint": {
+              "type": "string",
+              "examples": ["/health", "/api/health", "/healthz"]
+            },
+            "dependencias": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Dependencias verificadas en el health check"
+            }
+          }
+        }
+      }
+    },
+    "performance": {
+      "type": "object",
+      "description": "Configuraciones y optimizaciones de performance",
+      "properties": {
+        "caching": {
+          "type": "object",
+          "properties": {
+            "habilitado": {
+              "type": "boolean"
+            },
+            "tipo": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["in-memory", "distributed", "http", "browser"]
+              }
+            },
+            "ttl_default": {
+              "type": "string",
+              "examples": ["5m", "1h", "24h"]
+            }
+          }
+        },
+        "paginacion": {
+          "type": "object",
+          "properties": {
+            "habilitada": {
+              "type": "boolean"
+            },
+            "tamaño_default": {
+              "type": "integer",
+              "minimum": 1
+            },
+              "tamaño_maximo": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "compresion": {
+          "type": "boolean",
+          "description": "Si utiliza compresión de respuestas"
+        },
+        "cdn": {
+          "type": "boolean",
+          "description": "Si utiliza CDN para assets estáticos"
+        }
+      }
+    },
+    "repositorio": {
+      "type": "object",
+      "description": "Información del repositorio de código",
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL del repositorio"
+        },
+        "plataforma": {
+          "type": "string",
+          "description": "Plataforma del repositorio de código",
+          "examples": ["Azure DevOps", "GitHub", "GitLab", "Bitbucket", "AWS CodeCommit"],
+          "default": "Azure DevOps"
+        },
+        "rama_principal": {
+          "type": "string",
+          "default": "main",
+          "examples": ["main", "master", "develop"]
+        }
+      }
+    },
+    "documentacion": {
+      "type": "object",
+      "description": "Información sobre documentación del componente",
+      "properties": {
+        "swagger_openapi": {
+          "type": "object",
+          "description": "Documentación de API (aplicable para APIs)",
+          "properties": {
+            "habilitado": {
+              "type": "boolean"
+            },
+            "url": {
+              "type": "string",
+              "format": "uri",
+              "examples": ["/swagger", "/api/swagger", "/swagger/index.html"]
+            },
+            "version": {
+              "type": "string",
+              "examples": ["3.0", "2.0"]
+            }
+          }
+        },
+        "readme": {
+          "type": "string",
+          "description": "Ruta al archivo README",
+          "examples": ["README.md", "docs/README.md"]
+        },
+        "documentacion_adicional": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Rutas a documentación adicional"
+        }
+      }
+    },
+    "notas_adicionales": {
+      "type": "string",
+      "description": "Notas adicionales sobre el componente, configuraciones especiales, dependencias críticas, etc."
+    }
+  }
+}
+
