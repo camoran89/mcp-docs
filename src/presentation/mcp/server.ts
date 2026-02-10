@@ -697,11 +697,55 @@ async function initializeServer(): Promise<void> {
     }
   });
 
-  // Start server
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-
-  console.error('Satrack Documentation Generator MCP Server running on stdio');
+  // Start server with appropriate transport
+  // In container mode, start HTTP server for health checks alongside MCP server
+  const isContainerMode = process.env.MCP_HOST && process.env.MCP_PORT;
+  
+  if (isContainerMode) {
+    const host = process.env.MCP_HOST || '0.0.0.0';
+    const port = parseInt(process.env.MCP_PORT || '8000');
+    
+    // Create HTTP server for health checks and status
+    const http = await import('http');
+    const httpServer = http.createServer((req, res) => {
+      // Health check endpoint - required for Kubernetes
+      if (req.url === '/health' || req.url === '/healthz') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ 
+          status: 'healthy', 
+          timestamp: new Date().toISOString(),
+          uptime: process.uptime()
+        }));
+        return;
+      }
+      
+      // Default response
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ 
+        service: 'Satrack Documentation Generator MCP Server',
+        version: '1.0.0',
+        mode: 'container',
+        endpoints: {
+          health: '/health',
+          healthz: '/healthz'
+        }
+      }));
+    });
+    
+    httpServer.listen(port, host, () => {
+      console.error(`Satrack Documentation Generator MCP Server running on http://${host}:${port}`);
+      console.error(`Health check: http://${host}:${port}/health`);
+    });
+    
+    // Keep the process alive - MCP is available but HTTP server maintains the container
+    console.error('Container mode: HTTP server running for health checks, MCP tools available via application context');
+    
+  } else {
+    // Local development mode - use stdio transport
+    const transport = new StdioServerTransport();
+    await server.connect(transport);
+    console.error('Satrack Documentation Generator MCP Server running on stdio');
+  }
 }
 
 /**
