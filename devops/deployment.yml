@@ -53,13 +53,14 @@ spec:
           value: "8000"
         - name: METRICS_PATH
           value: /var/log/mcp/metrics.jsonl
-        # Azure App Configuration Connection
-        # Required to fetch configuration from Azure App Configuration
+        # Azure App Configuration Connection (optional)
+        # If configured, will fetch Azure Storage credentials from App Configuration
         - name: AZURE_APPCONFIG_CONNECTION_STRING
           valueFrom:
             secretKeyRef:
               name: mcp-azure-appconfig-credentials
               key: connection-string
+              optional: true
         # PostgreSQL Configuration (optional)
         # If not configured, reports won't be persisted to database
         - name: POSTGRES_DSN
