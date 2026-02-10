@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject } from '@nestjs/common';
 import { IComponentAnalyzerService } from '../../application/ports/IComponentAnalyzerService.js';
 import { ComponentMetadataDto } from '../../application/dtos/DocumentationDtos.js';
 import { IFileService } from '../../application/ports/IFileService.js';
@@ -12,7 +12,7 @@ import * as path from 'path';
 @Injectable()
 export class ComponentAnalyzerService implements IComponentAnalyzerService {
   constructor(
-    private readonly fileService: IFileService,
+    @Inject('IFileService') private readonly fileService: IFileService,
     private readonly rulesLoader: RulesLoaderService,
   ) {}
 

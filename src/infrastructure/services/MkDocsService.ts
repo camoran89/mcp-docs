@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject } from '@nestjs/common';
 import { IMkDocsService } from '../../application/ports/IMkDocsService.js';
 import { IFileService } from '../../application/ports/IFileService.js';
 import * as path from 'path';
@@ -10,7 +10,7 @@ import * as yaml from 'js-yaml';
  */
 @Injectable()
 export class MkDocsService implements IMkDocsService {
-  constructor(private readonly fileService: IFileService) {}
+  constructor(@Inject('IFileService') private readonly fileService: IFileService) {}
 
   /**
    * Generate MkDocs configuration file

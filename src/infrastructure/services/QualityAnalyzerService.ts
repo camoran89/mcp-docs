@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject } from '@nestjs/common';
 import { IQualityAnalyzerService } from '../../application/ports/IQualityAnalyzerService.js';
 import { QualityAttributeRatingDto } from '../../application/dtos/DocumentationDtos.js';
 import { IFileService } from '../../application/ports/IFileService.js';
@@ -23,7 +23,7 @@ export class QualityAnalyzerService implements IQualityAnalyzerService {
     'Portabilidad',
   ];
 
-  constructor(private readonly fileService: IFileService) {}
+  constructor(@Inject('IFileService') private readonly fileService: IFileService) {}
 
   /**
    * Analyze quality attributes for all components
