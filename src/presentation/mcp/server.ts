@@ -500,6 +500,7 @@ async function initializeServer(): Promise<void> {
                 user: normalizedUser,
                 project: input.project || 'unknown',
                 mcpName: 'docs-mcp',
+                analysisType: input.analysis_type,
                 report: {
                   analysis_type: input.analysis_type,
                   files_analyzed: input.files_analyzed,
