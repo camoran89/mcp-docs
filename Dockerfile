@@ -1,5 +1,5 @@
 # Multi-stage Dockerfile for MCP Docs Generator
-# Builds TypeScript app and includes Python/MkDocs for documentation generation
+# Builds TypeScript app - MkDocs will be installed on-demand at runtime
 
 # ============================================
 # Stage 1: Build TypeScript application
@@ -21,30 +21,14 @@ COPY src ./src
 # Build TypeScript to JavaScript
 RUN npm run build
 
-# Clean up unnecessary files after build
-RUN rm -rf node_modules src && npm cache clean --force
-
 # ============================================
 # Stage 2: Production runtime
 # ============================================
 FROM node:20-alpine AS runtime
 
-# Install system dependencies and MkDocs in single layer to reduce space
-RUN apk update && apk add --no-cache \
-    python3 \
-    py3-pip \
-    bash \
-    && ln -sf python3 /usr/bin/python \
-    && pip3 install --break-system-packages --no-cache-dir \
-        mkdocs==1.5.3 \
-        mkdocs-material==9.5.3 \
-        mkdocs-mermaid2-plugin==1.1.1 \
-        pymdown-extensions==10.7 \
-    && rm -rf /var/cache/apk/* \
-    && rm -rf /root/.cache/pip \
-    && rm -rf /tmp/* \
-    && find / -name '*.pyc' -delete \
-    && find / -name '__pycache__' -delete
+# Install minimal dependencies (Python + pip for on-demand MkDocs installation)
+RUN apk add --no-cache python3 py3-pip bash \
+    && rm -rf /var/cache/apk/*
 
 WORKDIR /app
 
