@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject } from '@nestjs/common';
 import { IDiagramGeneratorService } from '../../application/ports/IDiagramGeneratorService.js';
 import { IFileService } from '../../application/ports/IFileService.js';
 import * as path from 'path';
@@ -9,7 +9,7 @@ import * as path from 'path';
  */
 @Injectable()
 export class DiagramGeneratorService implements IDiagramGeneratorService {
-  constructor(private readonly fileService: IFileService) {}
+  constructor(@Inject('IFileService') private readonly fileService: IFileService) {}
 
   /**
    * Generate architecture diagrams from metadata

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject } from '@nestjs/common';
 import { IFileService } from '../../application/ports/IFileService.js';
 import * as path from 'path';
 
@@ -10,7 +10,7 @@ import * as path from 'path';
 export class RulesLoaderService {
   private readonly rulesBasePath: string;
 
-  constructor(private readonly fileService: IFileService) {
+  constructor(@Inject('IFileService') private readonly fileService: IFileService) {
     // Get rules path relative to project root
     this.rulesBasePath = path.resolve(process.cwd(), 'rules');
   }
