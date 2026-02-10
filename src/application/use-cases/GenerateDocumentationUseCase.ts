@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Inject } from '@nestjs/common';
 import {
   GenerateDocumentationInput,
   GenerateDocumentationOutput,
@@ -27,11 +27,11 @@ import { PostgresClient } from '../../infrastructure/database/PostgresClient.js'
 @Injectable()
 export class GenerateDocumentationUseCase {
   constructor(
-    private readonly fileService: IFileService,
-    private readonly componentAnalyzer: IComponentAnalyzerService,
-    private readonly qualityAnalyzer: IQualityAnalyzerService,
-    private readonly mkDocsService: IMkDocsService,
-    private readonly diagramGenerator: IDiagramGeneratorService,
+    @Inject('IFileService') private readonly fileService: IFileService,
+    @Inject('IComponentAnalyzerService') private readonly componentAnalyzer: IComponentAnalyzerService,
+    @Inject('IQualityAnalyzerService') private readonly qualityAnalyzer: IQualityAnalyzerService,
+    @Inject('IMkDocsService') private readonly mkDocsService: IMkDocsService,
+    @Inject('IDiagramGeneratorService') private readonly diagramGenerator: IDiagramGeneratorService,
     private readonly metricsService: MetricsService,
     private readonly userDetectionService: UserDetectionService,
     private readonly postgresClient: PostgresClient,
