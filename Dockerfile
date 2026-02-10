@@ -26,21 +26,16 @@ RUN npm run build
 # ============================================
 FROM node:20-alpine AS runtime
 
-# Install Python, pip, and Azure CLI dependencies
-RUN apk add --no-cache \
+# Install system dependencies
+RUN apk update && apk add --no-cache \
     python3 \
     py3-pip \
-    python3-dev \
-    build-base \
     bash \
-    curl \
-    ca-certificates \
-    # Azure CLI dependencies (optional, uncomment if needed)
-    # && curl -L https://aka.ms/InstallAzureCli | bash \
+    && ln -sf python3 /usr/bin/python \
     && rm -rf /var/cache/apk/*
 
 # Install MkDocs and required plugins
-RUN pip3 install --no-cache-dir \
+RUN pip3 install --break-system-packages --no-cache-dir \
     mkdocs==1.5.3 \
     mkdocs-material==9.5.3 \
     mkdocs-mermaid2-plugin==1.1.1 \
