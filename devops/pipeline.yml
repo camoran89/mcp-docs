@@ -144,28 +144,28 @@ stages:
           echo "Contents packaged:"
           tar -tzf $(System.ArtifactsDirectory)/rules.tar.gz
           ls -la $(System.ArtifactsDirectory)/rules.tar.gz
-      displayName: 'Package create-project rules (AGENTS.md, create-guidelines)'
+      displayName: 'Package docs-mcp rules (AGENTS.md, prompts, etc)'
 
     - task: Kubernetes@1
-      displayName: 'Delete old mcp-create-rules ConfigMap if exists'
+      displayName: 'Delete old mcp-docs-rules ConfigMap if exists'
       inputs:
         connectionType: 'Azure Resource Manager'
         azureSubscriptionEndpoint: '$(aksServiceConnection)'
         azureResourceGroup: '$(aksResourceGroup)'
         kubernetesCluster: '$(aksClusterName)'
         command: 'delete'
-        arguments: 'configmap mcp-create-rules --namespace=$(NAMESPACE) --ignore-not-found=true'
+        arguments: 'configmap mcp-docs-rules --namespace=$(NAMESPACE) --ignore-not-found=true'
       continueOnError: true
 
     - task: Kubernetes@1
-      displayName: 'Create mcp-create-rules ConfigMap'
+      displayName: 'Create mcp-docs-rules ConfigMap'
       inputs:
         connectionType: 'Azure Resource Manager'
         azureSubscriptionEndpoint: '$(aksServiceConnection)'
         azureResourceGroup: '$(aksResourceGroup)'
         kubernetesCluster: '$(aksClusterName)'
         command: 'create'
-        arguments: 'configmap mcp-create-rules --from-file=rules.tar.gz=$(System.ArtifactsDirectory)/rules.tar.gz --namespace=$(NAMESPACE)'
+        arguments: 'configmap mcp-docs-rules --from-file=rules.tar.gz=$(System.ArtifactsDirectory)/rules.tar.gz --namespace=$(NAMESPACE)'
 
     - task: Kubernetes@1
       displayName: 'Apply Kubernetes deployment'
