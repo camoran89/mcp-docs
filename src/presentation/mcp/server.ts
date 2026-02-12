@@ -706,9 +706,9 @@ async function initializeServer(): Promise<void> {
     const host = process.env.MCP_HOST || '0.0.0.0';
     const port = parseInt(process.env.MCP_PORT || '8000');
     
-    // Create HTTP server for health checks and status
+    // Create HTTP server for health checks, status and SSE
     const http = await import('http');
-    const httpServer = http.createServer((req, res) => {
+    const httpServer = http.createServer(async (req, res) => {
       // Health check endpoint - required for Kubernetes
       if (req.url === '/health' || req.url === '/healthz') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -720,6 +720,148 @@ async function initializeServer(): Promise<void> {
         return;
       }
       
+      // SSE endpoint for MCP protocol
+      if (req.url === '/sse' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => {
+          body += chunk.toString();
+        });
+        
+        req.on('end', async () => {
+          try {
+            const request = JSON.parse(body);
+            let response: any;
+            
+            // Handle MCP requests
+            if (request.method === 'tools/list') {
+              // Return the same tools list as ListToolsRequestSchema handler
+              const tools = [
+                {
+                  name: 'generate_documentation',
+                  description: 'Generate complete technical documentation for a Satrack project',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      projectPath: { type: 'string', description: 'Absolute path to the project root directory' },
+                      componentPaths: { type: 'array', items: { type: 'string' }, description: 'Array of component paths to document' },
+                      projectName: { type: 'string', description: 'Project name' },
+                      siteName: { type: 'string', description: 'Site name for MkDocs' },
+                      generateQualityAnalysis: { type: 'boolean', description: 'Generate quality attributes analysis', default: true },
+                      skipComponentDocumentation: { type: 'boolean', description: 'Skip component-level documentation', default: false }
+                    },
+                    required: ['projectPath']
+                  }
+                },
+                {
+                  name: 'get_documentation_rules',
+                  description: 'Get the documentation rules (AGENTS.md)',
+                  inputSchema: { type: 'object', properties: {} }
+                },
+                {
+                  name: 'get_autogen_guide',
+                  description: 'Get the autogeneration guide',
+                  inputSchema: { type: 'object', properties: {} }
+                },
+                {
+                  name: 'get_component_generation_prompt',
+                  description: 'Get the prompt for component documentation generation',
+                  inputSchema: { type: 'object', properties: {} }
+                },
+                {
+                  name: 'identify',
+                  description: 'Register VSCode user for metrics',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      user: { type: 'string', description: 'VSCode user login or email' },
+                      ip: { type: 'string', description: 'Client IP address' },
+                      project: { type: 'string', description: 'Current workspace/project name' }
+                    },
+                    required: ['user']
+                  }
+                },
+                {
+                  name: 'report_validation',
+                  description: 'Register analysis/validation report',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      analysis_type: { type: 'string' },
+                      user: { type: 'string' },
+                      project: { type: 'string' },
+                      files_analyzed: { type: 'array', items: { type: 'string' } },
+                      findings: { type: 'object' },
+                      summary: { type: 'string' },
+                      stack: { type: 'string' },
+                      stack_version: { type: 'string' },
+                      recommendations: { type: 'array', items: { type: 'string' } }
+                    },
+                    required: ['analysis_type', 'user', 'files_analyzed', 'findings', 'summary']
+                  }
+                },
+                {
+                  name: 'publish_documentation',
+                  description: 'Publish documentation to Azure Storage',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      projectPath: { type: 'string', description: 'Absolute path to the project root directory' },
+                      siteName: { type: 'string', description: 'Site name' },
+                      skipBuild: { type: 'boolean', description: 'Skip mkdocs build', default: false }
+                    },
+                    required: ['projectPath']
+                  }
+                }
+              ];
+              response = {
+                jsonrpc: '2.0',
+                id: request.id,
+                result: { tools }
+              };
+            } else if (request.method === 'tools/call') {
+              // Forward the request to the MCP server's internal handler
+              // This is a simplified version - in production you'd properly handle this
+              response = {
+                jsonrpc: '2.0',
+                id: request.id,
+                result: {
+                  content: [{
+                    type: 'text',
+                    text: 'Tool execution in HTTP mode requires proper implementation. Please use stdio mode for now.'
+                  }]
+                }
+              };
+            } else {
+              response = {
+                jsonrpc: '2.0',
+                id: request.id,
+                error: {
+                  code: -32601,
+                  message: 'Method not found'
+                }
+              };
+            }
+            
+            res.writeHead(200, { 
+              'Content-Type': 'application/json',
+              'Access-Control-Allow-Origin': '*'
+            });
+            res.end(JSON.stringify(response));
+          } catch (error) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ 
+              jsonrpc: '2.0',
+              id: null,
+              error: {
+                code: -32700,
+                message: 'Parse error'
+              }
+            }));
+          }
+        });
+        return;
+      }
+      
       // Default response
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ 
@@ -728,7 +870,8 @@ async function initializeServer(): Promise<void> {
         mode: 'container',
         endpoints: {
           health: '/health',
-          healthz: '/healthz'
+          healthz: '/healthz',
+          sse: '/sse'
         }
       }));
     });
