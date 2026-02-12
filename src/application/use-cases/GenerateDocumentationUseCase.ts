@@ -81,7 +81,10 @@ export class GenerateDocumentationUseCase {
       const metadataFolder = projectPath.join('metadatos_repo');
       await this.fileService.ensureDirectory(metadataFolder.value);
 
-      // Step 5: Verify metadata files exist
+      // Step 5: Generate base documentation files (always)
+      await this.generateBaseDocumentation(projectPath, config);
+
+      // Step 6: Verify metadata files exist
       const metadataFiles = await this.fileService.listFiles(
         metadataFolder.value,
         '*.json',
@@ -90,11 +93,11 @@ export class GenerateDocumentationUseCase {
       if (metadataFiles.length === 0) {
         warnings.push(
           'No metadata files found in metadatos_repo/. ' +
-          'Please generate component documentation first or copy metadata files.',
+          'Generating basic documentation structure without component analysis.',
         );
       }
 
-      // Step 6: Generate component documentation (if needed)
+      // Step 7: Generate component documentation (if needed)
       if (!input.skipComponentDocumentation && input.componentPaths) {
         for (const componentPath of input.componentPaths) {
           try {
@@ -113,45 +116,53 @@ export class GenerateDocumentationUseCase {
         }
       }
 
-      // Step 7: Ensure docs folder exists
+      // Step 8: Ensure docs folder exists
       const docsFolder = projectPath.join('docs');
       await this.fileService.ensureDirectory(docsFolder.value);
 
-      // Step 8: Generate architecture diagrams
-      if (metadataFiles.length > 0) {
-        try {
+      // Step 9: Generate architecture diagrams (always, with or without metadata)
+      try {
+        if (metadataFiles.length > 0) {
           await this.diagramGenerator.generateArchitectureDiagrams(
             metadataFiles,
             docsFolder.value,
           );
-        } catch (error) {
-          warnings.push(`Failed to generate diagrams: ${error}`);
+        } else {
+          // Generate basic diagram structure
+          await this.generateBasicDiagrams(docsFolder, config);
         }
+      } catch (error) {
+        warnings.push(`Failed to generate diagrams: ${error}`);
       }
 
-      // Step 9: Generate quality analysis (if enabled)
-      if (input.generateQualityAnalysis && metadataFiles.length > 0) {
+      // Step 10: Generate quality analysis (always if enabled)
+      if (input.generateQualityAnalysis) {
         try {
           const priorityFile = projectPath.join('docs', 'quality-attributes-priority.md');
           const hasPriorityFile = await this.fileService.exists(priorityFile.value);
           
-          const ratings = await this.qualityAnalyzer.analyzeQualityAttributes(
-            metadataFiles,
-            hasPriorityFile ? priorityFile.value : undefined,
-          );
+          if (metadataFiles.length > 0) {
+            const ratings = await this.qualityAnalyzer.analyzeQualityAttributes(
+              metadataFiles,
+              hasPriorityFile ? priorityFile.value : undefined,
+            );
 
-          ratings.forEach((rating) => documentation.addQualityRating(rating));
+            ratings.forEach((rating) => documentation.addQualityRating(rating));
 
-          await this.qualityAnalyzer.generateQualityReport(
-            ratings,
-            docsFolder.value,
-          );
+            await this.qualityAnalyzer.generateQualityReport(
+              ratings,
+              docsFolder.value,
+            );
+          } else {
+            // Generate basic quality template
+            await this.generateBasicQualityTemplate(docsFolder, config);
+          }
         } catch (error) {
           warnings.push(`Failed to generate quality analysis: ${error}`);
         }
       }
 
-      // Step 10: Generate/update MkDocs configuration
+      // Step 11: Generate/update MkDocs configuration
       try {
         await this.mkDocsService.generateConfig(
           projectPath.value,
@@ -162,10 +173,10 @@ export class GenerateDocumentationUseCase {
         errors.push(`Failed to generate MkDocs configuration: ${error}`);
       }
 
-      // Step 11: Mark documentation as generated
+      // Step 12: Mark documentation as generated
       documentation.markAsGenerated();
 
-      // Step 12: Build result
+      // Step 13: Build result
       const success = errors.length === 0;
       const message = success
         ? 'Documentation generated successfully'
@@ -341,4 +352,298 @@ variables:
   AzureSubscription: '${config.azureSubscription}'
 `;
   }
+
+  /**
+   * Generate base documentation files (always created)
+   */
+  private async generateBaseDocumentation(
+    projectPath: FilePath,
+    config: ProjectConfigurationDto,
+  ): Promise<void> {
+    const docsFolder = projectPath.join('docs');
+    await this.fileService.ensureDirectory(docsFolder.value);
+
+    // Generate index.md
+    const indexContent = `# ${config.projectName}
+
+## Descripción General
+
+Documentación técnica generada automáticamente para el proyecto **${config.projectName}**.
+
+Esta documentación incluye:
+
+- **Arquitectura**: Descripción de la arquitectura del sistema y decisiones arquitectónicas
+- **Calidad**: Análisis de atributos de calidad y sus prioridades
+- **Componentes**: Documentación detallada de cada componente del sistema
+- **Diagramas**: Representaciones visuales de la arquitectura (contexto, contenedores, componentes)
+
+## Navegación
+
+Usa el menú lateral para explorar las diferentes secciones de la documentación.
+
+## Generada con
+
+Esta documentación fue generada automáticamente usando el **MCP Documentation Generator** de Satrack.
+
+**Fecha de generación**: ${new Date().toISOString().split('T')[0]}
+`;
+
+    await this.fileService.writeFile(
+      projectPath.join('docs', 'index.md').value,
+      indexContent,
+    );
+
+    // Generate business-capability-architecture.md
+    const archContent = `# Arquitectura de Capacidades de Negocio
+
+## Descripción
+
+Este documento describe la arquitectura del sistema **${config.projectName}** desde la perspectiva de las capacidades de negocio.
+
+## Capacidades Principales
+
+> **Nota**: Esta sección debe ser completada con las capacidades específicas del proyecto.
+
+### Capacidad 1
+
+Descripción de la primera capacidad de negocio.
+
+### Capacidad 2
+
+Descripción de la segunda capacidad de negocio.
+
+## Componentes y Servicios
+
+Los componentes del sistema se organizan para soportar las capacidades de negocio mencionadas.
+
+Ver la sección de **Componentes** para más detalles.
+`;
+
+    await this.fileService.writeFile(
+      projectPath.join('docs', 'business-capability-architecture.md').value,
+      archContent,
+    );
+
+    // Generate README.md in components folder
+    const componentsFolder = projectPath.join('docs', 'components');
+    await this.fileService.ensureDirectory(componentsFolder.value);
+
+    const componentsReadme = `# Componentes del Sistema
+
+## Descripción
+
+Esta sección contiene la documentación detallada de todos los componentes que conforman el sistema **${config.projectName}**.
+
+## Lista de Componentes
+
+> Los componentes se documentarán automáticamente a medida que se analice el código fuente.
+
+Para cada componente se genera:
+
+- **Descripción técnica**: Propósito y responsabilidades
+- **Dependencias**: Otros componentes o servicios con los que interactúa
+- **Tecnologías**: Stack tecnológico utilizado
+- **APIs**: Endpoints y contratos (si aplica)
+- **Diagramas**: Representación visual del componente
+`;
+
+    await this.fileService.writeFile(
+      projectPath.join('docs', 'components', 'README.md').value,
+      componentsReadme,
+    );
+  }
+
+  /**
+   * Generate basic diagrams when no metadata is available
+   */
+  private async generateBasicDiagrams(
+    docsFolder: FilePath,
+    config: ProjectConfigurationDto,
+  ): Promise<void> {
+    const diagramsFolder = docsFolder.join('diagrams');
+    await this.fileService.ensureDirectory(diagramsFolder.value);
+
+    // Generate basic context diagram
+    const contextDiagram = `# Diagrama de Contexto
+
+\`\`\`mermaid
+graph TB
+    System["${config.projectName}"]
+    User[Usuario]
+    ExternalSystem[Sistema Externo]
+    
+    User -->|Interactúa| System
+    System -->|Consume| ExternalSystem
+    
+    style System fill:#2196F3,stroke:#1976D2,color:#fff
+    style User fill:#4CAF50,stroke:#388E3C,color:#fff
+    style ExternalSystem fill:#FF9800,stroke:#F57C00,color:#fff
+\`\`\`
+
+> **Nota**: Este diagrama es una plantilla básica. Debe ser actualizado con los actores y sistemas reales del proyecto.
+`;
+
+    await this.fileService.writeFile(
+      diagramsFolder.join('context-diagram.md').value,
+      contextDiagram,
+    );
+
+    // Generate basic container diagram
+    const containerDiagram = `# Diagrama de Contenedores
+
+\`\`\`mermaid
+graph TB
+    subgraph "${config.projectName}"
+        API[API/Backend]
+        DB[(Base de Datos)]
+        Frontend[Frontend/UI]
+    end
+    
+    User[Usuario]
+    
+    User -->|HTTPS| Frontend
+    Frontend -->|API REST| API
+    API -->|Query/Command| DB
+    
+    style API fill:#2196F3,stroke:#1976D2,color:#fff
+    style DB fill:#4CAF50,stroke:#388E3C,color:#fff
+    style Frontend fill:#9C27B0,stroke:#7B1FA2,color:#fff
+    style User fill:#FF9800,stroke:#F57C00,color:#fff
+\`\`\`
+
+> **Nota**: Este diagrama es una plantilla básica. Debe ser actualizado con los contenedores reales del sistema.
+`;
+
+    await this.fileService.writeFile(
+      diagramsFolder.join('container-diagram.md').value,
+      containerDiagram,
+    );
+  }
+
+  /**
+   * Generate basic quality attributes template
+   */
+  private async generateBasicQualityTemplate(
+    docsFolder: FilePath,
+    config: ProjectConfigurationDto,
+  ): Promise<void> {
+    const priorityContent = `# Priorización de Atributos de Calidad
+
+## Proyecto: ${config.projectName}
+
+Este documento define la prioridad de los atributos de calidad para el sistema.
+
+## Atributos de Calidad (Ordenados por Prioridad)
+
+### 1. Rendimiento (Performance)
+- **Importancia**: Alta
+- **Justificación**: El sistema debe responder rápidamente a las solicitudes de los usuarios
+
+### 2. Seguridad (Security)
+- **Importancia**: Alta
+- **Justificación**: Protección de datos sensibles y cumplimiento normativo
+
+### 3. Disponibilidad (Availability)
+- **Importancia**: Media-Alta
+- **Justificación**: El sistema debe estar disponible durante el horario laboral
+
+### 4. Mantenibilidad (Maintainability)
+- **Importancia**: Media
+- **Justificación**: Facilitar la evolución y corrección del sistema
+
+### 5. Escalabilidad (Scalability)
+- **Importancia**: Media
+- **Justificación**: Soportar crecimiento futuro de usuarios y datos
+
+### 6. Usabilidad (Usability)
+- **Importancia**: Media
+- **Justificación**: Experiencia de usuario satisfactoria
+
+## Notas
+
+> Este documento debe ser revisado y ajustado según las necesidades específicas del proyecto.
+`;
+
+    await this.fileService.writeFile(
+      docsFolder.join('quality-attributes-priority.md').value,
+      priorityContent,
+    );
+
+    const analysisContent = `# Análisis de Atributos de Calidad
+
+## Proyecto: ${config.projectName}
+
+## Resumen Ejecutivo
+
+Este documento presenta el análisis de los atributos de calidad del sistema basado en las prioridades definidas.
+
+## Análisis por Atributo
+
+### Rendimiento (Performance)
+
+**Estado Actual**: Pendiente de evaluación
+
+**Recomendaciones**:
+- Implementar métricas de rendimiento
+- Establecer SLOs (Service Level Objectives)
+- Realizar pruebas de carga
+
+### Seguridad (Security)
+
+**Estado Actual**: Pendiente de evaluación
+
+**Recomendaciones**:
+- Implementar autenticación y autorización robusta
+- Realizar auditorías de seguridad
+- Cifrado de datos en tránsito y reposo
+
+### Disponibilidad (Availability)
+
+**Estado Actual**: Pendiente de evaluación
+
+**Recomendaciones**:
+- Implementar monitoreo y alertas
+- Definir planes de recuperación ante desastres
+- Configurar alta disponibilidad
+
+### Mantenibilidad (Maintainability)
+
+**Estado Actual**: Pendiente de evaluación
+
+**Recomendaciones**:
+- Seguir principios SOLID
+- Mantener cobertura de pruebas alta
+- Documentación actualizada
+
+### Escalabilidad (Scalability)
+
+**Estado Actual**: Pendiente de evaluación
+
+**Recomendaciones**:
+- Diseño de arquitectura escalable
+- Uso de auto-scaling cuando sea apropiado
+- Optimización de recursos
+
+### Usabilidad (Usability)
+
+**Estado Actual**: Pendiente de evaluación
+
+**Recomendaciones**:
+- Realizar pruebas de usabilidad
+- Seguir guías de diseño consistentes
+- Recopilar feedback de usuarios
+
+## Próximos Pasos
+
+1. Completar evaluación detallada de cada atributo
+2. Implementar métricas y monitoreo
+3. Ejecutar plan de mejora continua
+`;
+
+    await this.fileService.writeFile(
+      docsFolder.join('quality-attributes-analysis.md').value,
+      analysisContent,
+    );
+  }
 }
+

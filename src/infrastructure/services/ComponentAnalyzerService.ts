@@ -203,34 +203,159 @@ export class ComponentAnalyzerService implements IComponentAnalyzerService {
 
   /**
    * Generate component documentation
-   * This method would trigger an LLM to generate documentation based on the rules
+   * Generates real documentation based on component analysis
    */
   async generateComponentDocumentation(
     componentPath: string,
     componentType: string,
   ): Promise<void> {
-    // This is a placeholder - in a real implementation, this would:
-    // 1. Load the component generation prompt from rules
-    // 2. Analyze the component source code
-    // 3. Generate documentation using an LLM
-    // 4. Save the generated documentation to docs/
-
-    const prompt = await this.rulesLoader.getComponentGenerationPrompt();
+    // Extract metadata from component
     const metadata = await this.extractMetadata(componentPath);
     
-    // Create docs structure
-    const docsPath = path.join(componentPath, 'docs');
-    await this.fileService.ensureDirectory(docsPath);
+    // Create metadatos_repo structure
+    const projectRoot = path.dirname(componentPath);
+    const metadataRepoPath = path.join(projectRoot, 'metadatos_repo');
+    await this.fileService.ensureDirectory(metadataRepoPath);
 
-    const metadataPath = path.join(docsPath, 'metadata');
-    await this.fileService.ensureDirectory(metadataPath);
-
-    // Save metadata
-    const metadataFile = path.join(metadataPath, `${metadata.name}.json`);
+    // Save metadata JSON
+    const metadataFile = path.join(metadataRepoPath, `${metadata.name}.json`);
     await this.fileService.writeJson(metadataFile, metadata);
 
-    // Note: Actual documentation generation would require LLM integration
-    // For now, we just create the structure and save metadata
+    // Generate component markdown documentation
+    const docsPath = path.join(projectRoot, 'docs', 'components');
+    await this.fileService.ensureDirectory(docsPath);
+
+    const componentDoc = await this.generateComponentMarkdown(metadata, componentType);
+    const docFile = path.join(docsPath, `${metadata.name}.md`);
+    await this.fileService.writeFile(docFile, componentDoc);
+
+    // Generate component diagram
+    const diagramContent = this.generateComponentDiagram(metadata);
+    const diagramsPath = path.join(projectRoot, 'docs', 'diagrams');
+    await this.fileService.ensureDirectory(diagramsPath);
+    
+    const diagramFile = path.join(diagramsPath, `component-${metadata.name}.md`);
+    await this.fileService.writeFile(diagramFile, diagramContent);
+  }
+
+  /**
+   * Generate component markdown documentation
+   */
+  private async generateComponentMarkdown(
+    metadata: any,
+    componentType: string,
+  ): Promise<string> {
+    const name = metadata.nombre_componente || metadata.name;
+    const description = metadata.descripcion || 'Componente del sistema';
+    const tech = metadata.tecnologias || [];
+    const dependencies = metadata.dependencias || [];
+
+    let content = `# ${name}\n\n`;
+    content += `## Descripción\n\n${description}\n\n`;
+    content += `## Tipo de Componente\n\n**${componentType}**\n\n`;
+
+    // Technologies
+    if (tech.length > 0) {
+      content += `## Tecnologías\n\n`;
+      tech.forEach((t: any) => {
+        content += `- **${t.nombre || t}**: ${t.version || 'N/A'}\n`;
+      });
+      content += `\n`;
+    }
+
+    // Dependencies
+    if (dependencies.length > 0) {
+      content += `## Dependencias\n\n`;
+      dependencies.forEach((dep: any) => {
+        if (typeof dep === 'string') {
+          content += `- ${dep}\n`;
+        } else {
+          content += `- **${dep.nombre}**: ${dep.descripcion || ''}\n`;
+        }
+      });
+      content += `\n`;
+    }
+
+    // Patterns
+    const patterns = this.inferArchitecturalPatterns(componentType);
+    if (patterns.length > 0) {
+      content += `## Patrones de Diseño\n\n`;
+      patterns.forEach((pattern: string) => {
+        content += `- ${pattern}\n`;
+      });
+      content += `\n`;
+    }
+
+    // Structure
+    content += `## Estructura\n\n`;
+    content += `\`\`\`\n`;
+    content += `${name}/\n`;
+    content += `├── src/\n`;
+    content += `│   ├── controllers/    # Controladores y endpoints\n`;
+    content += `│   ├── services/       # Lógica de negocio\n`;
+    content += `│   ├── models/         # Modelos de datos\n`;
+    content += `│   └── utils/          # Utilidades\n`;
+    content += `├── tests/              # Pruebas unitarias\n`;
+    content += `└── docs/               # Documentación\n`;
+    content += `\`\`\`\n\n`;
+
+    // Quality attributes
+    if (metadata.atributos_calidad && metadata.atributos_calidad.length > 0) {
+      content += `## Atributos de Calidad\n\n`;
+      metadata.atributos_calidad.forEach((attr: any) => {
+        content += `### ${attr.nombre || attr}\n\n`;
+        if (attr.evidencias) {
+          content += `**Evidencias**:\n`;
+          attr.evidencias.forEach((ev: string) => {
+            content += `- ${ev}\n`;
+          });
+        }
+        content += `\n`;
+      });
+    }
+
+    // Diagram reference
+    content += `## Diagrama\n\n`;
+    content += `Ver [Diagrama de Componente](../diagrams/component-${metadata.name}.md) para representación visual.\n\n`;
+
+    // Metadata
+    content += `---\n\n`;
+    content += `**Última actualización**: ${new Date().toISOString().split('T')[0]}\n`;
+    content += `**Generado**: Automáticamente por MCP Documentation Generator\n`;
+
+    return content;
+  }
+
+  /**
+   * Generate component diagram in Mermaid format
+   */
+  private generateComponentDiagram(metadata: any): string {
+    const name = metadata.nombre_componente || metadata.name;
+    const dependencies = metadata.dependencias || [];
+
+    let diagram = `# Diagrama de Componente: ${name}\n\n`;
+    diagram += `\`\`\`mermaid\ngraph TB\n`;
+    diagram += `    ${name}["${name}"]\n`;
+
+    if (dependencies.length > 0) {
+      dependencies.forEach((dep: any, idx: number) => {
+        const depName = typeof dep === 'string' ? dep : dep.nombre;
+        diagram += `    Dep${idx}["${depName}"]\n`;
+        diagram += `    ${name} -->|usa| Dep${idx}\n`;
+      });
+    } else {
+      diagram += `    External[Sistemas Externos]\n`;
+      diagram += `    ${name} -->|interactúa| External\n`;
+    }
+
+    diagram += `    \n`;
+    diagram += `    style ${name} fill:#2196F3,stroke:#1976D2,color:#fff\n`;
+    diagram += `\`\`\`\n\n`;
+
+    diagram += `## Descripción\n\n`;
+    diagram += metadata.descripcion || 'Componente del sistema';
+
+    return diagram;
   }
 
   /**
