@@ -501,25 +501,31 @@ async function handleToolCall(
           let reportId: string | null = null;
           let dbError: string | null = null;
 
-          if (postgresClient.isEnabled()) {
+          // Always try to connect if DSN is configured
+          if (process.env.POSTGRES_DSN) {
             try {
+              // Connect if not already connected
               await postgresClient.connect();
-              reportId = await postgresClient.insertReport({
-                timestamp: metricsService.now(),
-                user: normalizedUser,
-                project: input.project || 'unknown',
-                mcpName: 'docs-mcp',
-                analysisType: input.analysis_type,
-                report: {
-                  analysis_type: input.analysis_type,
-                  files_analyzed: input.files_analyzed,
-                  findings: input.findings,
-                  summary: input.summary,
-                  stack: input.stack,
-                  stack_version: input.stack_version,
-                  recommendations: input.recommendations,
-                },
-              });
+              
+              // Only insert if connection was successful
+              if (postgresClient.isEnabled()) {
+                reportId = await postgresClient.insertReport({
+                  timestamp: metricsService.now(),
+                  user: normalizedUser,
+                  project: input.project || 'unknown',
+                  mcpName: 'docs-mcp',
+                  analysisType: input.analysis_type,
+                  report: {
+                    analysis_type: input.analysis_type,
+                    files_analyzed: input.files_analyzed,
+                    findings: input.findings,
+                    summary: input.summary,
+                    stack: input.stack,
+                    stack_version: input.stack_version,
+                    recommendations: input.recommendations,
+                  },
+                });
+              }
             } catch (error) {
               dbError = error instanceof Error ? error.message : String(error);
             }
