@@ -298,17 +298,26 @@ async function initializeServer(): Promise<void> {
     return { tools };
   });
 
-  /**
-   * Handle tool calls
-   */
-  server.setRequestHandler(CallToolRequestSchema, async (request: CallToolRequest) => {
-    const { name, arguments: args } = request.params;
-
-    try {
-      switch (name) {
+/**
+ * Handle tool execution - shared between stdio and HTTP modes
+ */
+async function handleToolCall(
+  toolName: string,
+  toolArgs: any,
+  app: any,
+  generateDocUseCase: any,
+  rulesLoader: any,
+  metricsService: any,
+  userDetectionService: any,
+  postgresClient: any,
+  azureStorageService: any,
+  mkDocsBuildService: any
+): Promise<{ content: Array<{ type: string; text: string }> }> {
+  try {
+    switch (toolName) {
         case 'generate_documentation': {
           // Validate input
-          const input = GenerateDocsInputSchema.parse(args);
+          const input = GenerateDocsInputSchema.parse(toolArgs);
 
           // Execute use case
           const result = await generateDocUseCase.execute(input);
@@ -443,7 +452,7 @@ async function initializeServer(): Promise<void> {
 
         case 'identify': {
           // Validate input
-          const input = IdentifyInputSchema.parse(args);
+          const input = IdentifyInputSchema.parse(toolArgs);
 
           // Register user
           userDetectionService.identify(input.user, input.ip, input.project);
@@ -468,7 +477,7 @@ async function initializeServer(): Promise<void> {
 
         case 'report_validation': {
           // Validate input
-          const input = ReportValidationInputSchema.parse(args);
+          const input = ReportValidationInputSchema.parse(toolArgs);
 
           // Normalize user
           const normalizedUser = userDetectionService.normalizeUser(input.user);
@@ -545,7 +554,7 @@ async function initializeServer(): Promise<void> {
 
         case 'publish_documentation': {
           // Validate input
-          const input = PublishDocumentationInputSchema.parse(args);
+          const input = PublishDocumentationInputSchema.parse(toolArgs);
 
           let responseText = `# Publishing Documentation to Knowledge Center\n\n`;
 
@@ -656,7 +665,7 @@ async function initializeServer(): Promise<void> {
             
             if (publishResult.errors.length > 0) {
               responseText += `**Errors:**\n`;
-              publishResult.errors.slice(0, 10).forEach(err => {
+              publishResult.errors.slice(0, 10).forEach((err: string) => {
                 responseText += `- ${err}\n`;
               });
               
@@ -681,7 +690,7 @@ async function initializeServer(): Promise<void> {
         }
 
         default:
-          throw new Error(`Unknown tool: ${name}`);
+          throw new Error(`Unknown tool: ${toolName}`);
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -690,12 +699,30 @@ async function initializeServer(): Promise<void> {
         content: [
           {
             type: 'text',
-            text: `Error executing ${name}: ${errorMessage}`,
+            text: `Error executing ${toolName}: ${errorMessage}`,
           },
         ],
-        isError: true,
       };
     }
+}
+
+  /**
+   * Handle tool calls
+   */
+  server.setRequestHandler(CallToolRequestSchema, async (request: CallToolRequest) => {
+    const { name, arguments: args } = request.params;
+    return handleToolCall(
+      name,
+      args,
+      app,
+      generateDocUseCase,
+      rulesLoader,
+      metricsService,
+      userDetectionService,
+      postgresClient,
+      azureStorageService,
+      mkDocsBuildService
+    );
   });
 
   // Start server with appropriate transport
@@ -721,7 +748,19 @@ async function initializeServer(): Promise<void> {
       }
       
       // SSE endpoint for MCP protocol
-      if (req.url === '/sse' && req.method === 'POST') {
+      if (req.url === '/sse') {
+        if (req.method === 'GET') {
+          // Return info about the SSE endpoint
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            message: 'MCP Server SSE endpoint',
+            usage: 'Send POST requests with JSON-RPC 2.0 format',
+            methods: ['initialize', 'initialized', 'tools/list', 'tools/call']
+          }));
+          return;
+        }
+        
+        if (req.method === 'POST') {
         let body = '';
         req.on('data', chunk => {
           body += chunk.toString();
@@ -733,7 +772,27 @@ async function initializeServer(): Promise<void> {
             let response: any;
             
             // Handle MCP requests
-            if (request.method === 'tools/list') {
+            if (request.method === 'initialize') {
+              response = {
+                jsonrpc: '2.0',
+                id: request.id,
+                result: {
+                  protocolVersion: '2024-11-05',
+                  capabilities: {
+                    tools: {}
+                  },
+                  serverInfo: {
+                    name: 'satrack-docs-generator',
+                    version: '1.0.0'
+                  }
+                }
+              };
+            } else if (request.method === 'initialized') {
+              // Notification, no response needed
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ jsonrpc: '2.0', result: {} }));
+              return;
+            } else if (request.method === 'tools/list') {
               // Return the same tools list as ListToolsRequestSchema handler
               const tools = [
                 {
@@ -819,17 +878,27 @@ async function initializeServer(): Promise<void> {
                 result: { tools }
               };
             } else if (request.method === 'tools/call') {
-              // Forward the request to the MCP server's internal handler
-              // This is a simplified version - in production you'd properly handle this
+              // Execute the tool using shared handler
+              const toolName = request.params?.name;
+              const toolArgs = request.params?.arguments || {};
+              
+              const result = await handleToolCall(
+                toolName,
+                toolArgs,
+                app,
+                generateDocUseCase,
+                rulesLoader,
+                metricsService,
+                userDetectionService,
+                postgresClient,
+                azureStorageService,
+                mkDocsBuildService
+              );
+              
               response = {
                 jsonrpc: '2.0',
                 id: request.id,
-                result: {
-                  content: [{
-                    type: 'text',
-                    text: 'Tool execution in HTTP mode requires proper implementation. Please use stdio mode for now.'
-                  }]
-                }
+                result
               };
             } else {
               response = {
@@ -859,6 +928,12 @@ async function initializeServer(): Promise<void> {
             }));
           }
         });
+        return;
+        }
+        
+        // If method not supported
+        res.writeHead(405, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Method not allowed' }));
         return;
       }
       
