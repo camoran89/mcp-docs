@@ -14,7 +14,6 @@ CREATE TABLE IF NOT EXISTS validation_reports (
     user_name VARCHAR(255) NOT NULL,
     mcp_name VARCHAR(100) NOT NULL,
     project VARCHAR(255) NOT NULL,
-    analysis_type VARCHAR(100),
     report JSONB NOT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -48,14 +47,14 @@ CREATE INDEX IF NOT EXISTS idx_validation_reports_report_stack
 
 export const CREATE_INDEX_ANALYSIS_TYPE = `
 CREATE INDEX IF NOT EXISTS idx_validation_reports_analysis_type 
-    ON validation_reports(analysis_type);
+    ON validation_reports((report->>'analysis_type'));
 `;
 
 // Data manipulation queries
 export const INSERT_REPORT = `
 INSERT INTO validation_reports (
-    timestamp, user_name, project, mcp_name, analysis_type, report
-) VALUES ($1, $2, $3, $4, $5, $6)
+    timestamp, user_name, project, mcp_name, report
+) VALUES ($1, $2, $3, $4, $5)
 RETURNING id
 `;
 
@@ -67,7 +66,7 @@ SELECT
     user_name,
     mcp_name,
     project,
-    analysis_type,
+    report->>'analysis_type' as analysis_type,
     report->>'stack' as stack,
     report->>'stack_version' as stack_version,
     report->>'summary' as summary,

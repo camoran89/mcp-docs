@@ -188,10 +188,10 @@ export class PostgresClient {
       // Prepare report with metadata (following reference patterns)
       const reportWithMeta = {
         ...params.report,
+        analysis_type: params.analysisType || 'unknown', // Store analysis_type inside report JSON
         _metadata: {
           inserted_at: new Date().toISOString(),
           mcp_name: params.mcpName,
-          analysis_type: params.analysisType || 'unknown',
           user: params.user,
           project: params.project,
         }
@@ -200,7 +200,7 @@ export class PostgresClient {
       client = await this.pool.connect();
       const result = await client.query(
         queries.INSERT_REPORT,
-        [ts, params.user, params.project, params.mcpName, params.analysisType || null, JSON.stringify(reportWithMeta)],
+        [ts, params.user, params.project, params.mcpName, JSON.stringify(reportWithMeta)],
       );
 
       const duration = Date.now() - startTime;
