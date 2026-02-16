@@ -116,8 +116,8 @@ spec:
   selector:
     app: docs-mcp
   ports:
-  - port: 8000
-    targetPort: 8000
+  - port: 80
+    targetPort: 80
     protocol: TCP
     name: http
   type: ClusterIP
