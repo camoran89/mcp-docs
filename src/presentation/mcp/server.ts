@@ -31,13 +31,13 @@ import { z } from 'zod';
 
 // Input schema for documentation generation
 const GenerateDocsInputSchema = z.object({
-  projectPath: z.string().describe('Absolute path to the project root directory'),
+  outputPath: z.string().describe('Path where documentation will be created (can be relative or absolute)'),
+  projectName: z.string().describe('Project name for vars-azure-pipeline.yml (e.g., "knowledge-reports-speeding")'),
+  siteName: z.string().describe('Site name for Knowledge Center URL (e.g., "kcs-reports-speeding")'),
   componentPaths: z
     .array(z.string())
     .optional()
     .describe('Array of component paths to document (optional)'),
-  projectName: z.string().optional().describe('Project name (optional, read from config if not provided)'),
-  siteName: z.string().optional().describe('Site name for MkDocs (optional, read from config if not provided)'),
   generateQualityAnalysis: z
     .boolean()
     .optional()
@@ -125,32 +125,33 @@ async function initializeServer(): Promise<void> {
         name: 'generate_documentation',
         description: 
           'Generate complete technical documentation for a Satrack project. ' +
-          'This tool automates the entire documentation process including: ' +
-          '1) Verifying project configuration, ' +
-          '2) Analyzing component metadata, ' +
-          '3) Generating architecture diagrams, ' +
-          '4) Creating quality attribute analysis, ' +
-          '5) Building MkDocs site structure. ' +
-          'Follows the rules defined in AGENTS.md and autogen-guide.md.',
+          'Analyzes the current VSCode workspace and creates documentation in a separate output directory. ' +
+          'This tool automates: ' +
+          '1) Analyzing workspace source code, ' +
+          '2) Generating architecture diagrams, ' +
+          '3) Creating quality attribute analysis, ' +
+          '4) Building MkDocs site structure in output path, ' +
+          '5) Copying pipeline configuration for Azure DevOps deployment. ' +
+          'Users must provide: outputPath, projectName, and siteName.',
         inputSchema: {
           type: 'object',
           properties: {
-            projectPath: {
+            outputPath: {
               type: 'string',
-              description: 'Absolute path to the project root directory',
+              description: 'Path where documentation will be created (relative or absolute, e.g., "../my-project-docs")',
+            },
+            projectName: {
+              type: 'string',
+              description: 'Project name for vars-azure-pipeline.yml (e.g., "knowledge-reports-speeding")',
+            },
+            siteName: {
+              type: 'string',
+              description: 'Site name for Knowledge Center URL (e.g., "kcs-reports-speeding")',
             },
             componentPaths: {
               type: 'array',
               items: { type: 'string' },
               description: 'Array of component paths to document (optional)',
-            },
-            projectName: {
-              type: 'string',
-              description: 'Project name (optional, read from config if not provided)',
-            },
-            siteName: {
-              type: 'string',
-              description: 'Site name for MkDocs (optional, read from config if not provided)',
             },
             generateQualityAnalysis: {
               type: 'boolean',
@@ -161,7 +162,7 @@ async function initializeServer(): Promise<void> {
               description: 'Skip component-level documentation generation (default: false)',
             },
           },
-          required: ['projectPath'],
+          required: ['outputPath', 'projectName', 'siteName'],
         },
       },
       {
@@ -351,54 +352,23 @@ async function handleToolCall(
 
           if (result.success) {
             responseText += `## ✅ Documentation Generated Successfully!\n\n`;
+            responseText += `**Output Path**: ${input.outputPath}\n\n`;
             
-            // Add publication prompt
-            responseText += `---\n\n`;
-            responseText += `## 📤 Publish to Knowledge Center?\n\n`;
-            responseText += `¿Deseas publicar la documentación al Knowledge Center ahora?\n\n`;
-            responseText += `**Options:**\n\n`;
-            responseText += `**1. SÍ** - Publish directly to Azure Storage\n`;
-            responseText += `   - Requires: Azure CLI (logged in) or AZURE_STORAGE_CONNECTION_STRING\n`;
-            responseText += `   - Status: ${await azureStorageService.getConnectionStatus()}\n`;
-            
-            // Try to get siteName from config
-            let siteNameInfo = 'Not configured';
-            try {
-              const configPath = `${input.projectPath}/pipeline/vars-azure-pipeline.yml`;
-              const fileService = app.get('IFileService');
-              const configExists = await fileService.exists(configPath);
-              
-              if (configExists) {
-                const configContent = await fileService.readFile(configPath);
-                const siteNameMatch = configContent.match(/SiteName:\s*['"]?([^'"\\s]+)['"]?/);
-                if (siteNameMatch) {
-                  const siteName = siteNameMatch[1];
-                  siteNameInfo = `${siteName}`;
-                  responseText += `   - URL: https://knowledgecentersatrack.z20.web.core.windows.net/${siteName}/\n`;
-                }
-              }
-            } catch {
-              // Ignore errors
-            }
-            
-            responseText += `\n**2. NO** - Generate files locally only\n`;
-            responseText += `   - You can publish later using Azure DevOps pipeline\n`;
-            responseText += `   - Or manually: \`publish_documentation\` tool\n\n`;
-            
-            responseText += `**To publish now, use:**\n`;
-            responseText += `\`\`\`\n`;
-            responseText += `publish_documentation({\n`;
-            responseText += `  projectPath: "${input.projectPath}"\n`;
-            responseText += `})\n`;
-            responseText += `\`\`\`\n\n`;
+            // Show URL based on siteName provided
+            responseText += `**Knowledge Center URL**: https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/\n\n`;
             
             responseText += `---\n\n`;
-            responseText += `## 📋 Next Steps (if not publishing now)\n\n`;
+            responseText += `## 📋 Next Steps\n\n`;
             responseText += `1. Review the generated documentation in \`${result.documentationPath}\`\n`;
-            responseText += `2. Validate the quality analysis and update if needed\n`;
-            responseText += `3. Check the architecture diagrams for accuracy\n`;
-            responseText += `4. Test locally: \`cd ${input.projectPath} && mkdocs serve\`\n`;
-            responseText += `5. Publish via pipeline or use \`publish_documentation\` tool\n`;
+            responseText += `2. Navigate to: \`cd ${input.outputPath}\`\n`;
+            responseText += `3. Test locally: \`mkdocs serve\`\n`;
+            responseText += `4. Commit and push to your git repository\n`;
+            responseText += `5. Configure Azure DevOps pipeline to deploy automatically\n\n`;
+            
+            responseText += `**Pipeline files created:**\n`;
+            responseText += `- \`pipeline/deployment.yml\` - Deployment configuration\n`;
+            responseText += `- \`pipeline/vars-azure-pipeline.yml\` - Variables (ProjectName: ${input.projectName}, SiteName: ${input.siteName})\n`;
+            responseText += `- \`pipeline/pipeline.yml\` - Main pipeline entry point\n`;
           }
 
           return {

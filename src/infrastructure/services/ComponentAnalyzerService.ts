@@ -208,30 +208,30 @@ export class ComponentAnalyzerService implements IComponentAnalyzerService {
   async generateComponentDocumentation(
     componentPath: string,
     componentType: string,
+    outputBasePath: string,
   ): Promise<void> {
     // Extract metadata from component
     const metadata = await this.extractMetadata(componentPath);
     
-    // Create metadatos_repo structure
-    const projectRoot = path.dirname(componentPath);
-    const metadataRepoPath = path.join(projectRoot, 'metadatos_repo');
+    // Create metadatos_repo structure in output path
+    const metadataRepoPath = path.join(outputBasePath, 'metadatos_repo');
     await this.fileService.ensureDirectory(metadataRepoPath);
 
     // Save metadata JSON
     const metadataFile = path.join(metadataRepoPath, `${metadata.name}.json`);
     await this.fileService.writeJson(metadataFile, metadata);
 
-    // Generate component markdown documentation
-    const docsPath = path.join(projectRoot, 'docs', 'components');
+    // Generate component markdown documentation in output path
+    const docsPath = path.join(outputBasePath, 'docs', 'components');
     await this.fileService.ensureDirectory(docsPath);
 
     const componentDoc = await this.generateComponentMarkdown(metadata, componentType);
     const docFile = path.join(docsPath, `${metadata.name}.md`);
     await this.fileService.writeFile(docFile, componentDoc);
 
-    // Generate component diagram
+    // Generate component diagram in output path
     const diagramContent = this.generateComponentDiagram(metadata);
-    const diagramsPath = path.join(projectRoot, 'docs', 'diagrams');
+    const diagramsPath = path.join(outputBasePath, 'docs', 'diagrams');
     await this.fileService.ensureDirectory(diagramsPath);
     
     const diagramFile = path.join(diagramsPath, `component-${metadata.name}.md`);

@@ -21,6 +21,7 @@ export interface IComponentAnalyzerService {
   generateComponentDocumentation(
     componentPath: string,
     componentType: string,
+    outputBasePath: string,
   ): Promise<void>;
 
   /**

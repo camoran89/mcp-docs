@@ -1,4 +1,5 @@
 import { Injectable, Inject } from '@nestjs/common';
+import * as path from 'path';
 import {
   GenerateDocumentationInput,
   GenerateDocumentationOutput,
@@ -53,38 +54,82 @@ export class GenerateDocumentationUseCase {
       // Log documentation generation start
       this.metricsService.logDocumentation({
         user: currentUser,
-        project: input.projectName || 'unknown',
-        result: { event: 'start', projectPath: input.projectPath },
+        project: input.projectName,
+        result: { event: 'start', workspacePath: input.workspacePath || process.cwd(), outputPath: input.outputPath },
       });
 
-      // Step 1: Validate project path
-      const projectPath = FilePath.create(input.projectPath);
-      const projectExists = await this.fileService.exists(projectPath.value);
+      // Step 1: Detect workspace path (source code to analyze)
+      const workspacePath = FilePath.create(input.workspacePath || process.cwd());
+      const workspaceExists = await this.fileService.exists(workspacePath.value);
       
-      if (!projectExists) {
+      if (!workspaceExists) {
         throw new DocumentationGenerationException(
-          `Project path does not exist: ${projectPath.value}`,
+          `Workspace path does not exist: ${workspacePath.value}`,
         );
       }
 
-      // Step 2: Verify and load configuration
-      const config = await this.verifyProjectConfiguration(projectPath, input);
+      // Step 2: Resolve output path (where documentation will be created)
+      let resolvedOutputPath = input.outputPath;
+      if (!path.isAbsolute(resolvedOutputPath)) {
+        // If relative, resolve from workspace
+        resolvedOutputPath = path.resolve(workspacePath.value, resolvedOutputPath);
+      }
+      const outputPath = FilePath.create(resolvedOutputPath);
+      
+      // Create output directory if it doesn't exist
+      await this.fileService.ensureDirectory(outputPath.value);
 
-      // Step 3: Create documentation entity
+      // Step 3: Create configuration DTO
+      const config: ProjectConfigurationDto = {
+        projectName: input.projectName,
+        siteName: input.siteName,
+        storage: 'knowledgecentersatrack',
+        azureSubscription: 'knowledge-center',
+      };
+
+      // Step 4: Create documentation entity
       const documentation = Documentation.create(
         `doc-${Date.now()}`,
-        projectPath,
+        outputPath, // Documentation lives in output path
         config,
       );
 
-      // Step 4: Ensure metadatos_repo folder exists
-      const metadataFolder = projectPath.join('metadatos_repo');
+      // Step 5: Copy pipeline folder from template to output path
+      await this.copyPipelineTemplate(outputPath, config);
+
+      // Step 6: Create metadatos_repo folder in output path
+      const metadataFolder = outputPath.join('metadatos_repo');
       await this.fileService.ensureDirectory(metadataFolder.value);
 
-      // Step 5: Generate base documentation files (always)
-      await this.generateBaseDocumentation(projectPath, config);
+      // Step 7: Generate base documentation files (always) in output path
+      await this.generateBaseDocumentation(outputPath, config);
 
-      // Step 6: Verify metadata files exist
+      // Step 8: Analyze workspace for components (if provided)
+      if (!input.skipComponentDocumentation && input.componentPaths) {
+        for (const componentPath of input.componentPaths) {
+          try {
+            // Component paths are relative to workspace
+            const fullComponentPath = path.resolve(workspacePath.value, componentPath);
+            
+            const componentType = await this.componentAnalyzer.detectComponentType(
+              fullComponentPath,
+            );
+            
+            // Generate documentation in output path
+            await this.componentAnalyzer.generateComponentDocumentation(
+              fullComponentPath,
+              componentType,
+              outputPath.value, // Pass output path for documentation
+            );
+            componentsProcessed++;
+            documentation.addComponent(componentPath);
+          } catch (error) {
+            errors.push(`Failed to process component ${componentPath}: ${error}`);
+          }
+        }
+      }
+
+      // Step 9: Verify metadata files exist
       const metadataFiles = await this.fileService.listFiles(
         metadataFolder.value,
         '*.json',
@@ -97,30 +142,11 @@ export class GenerateDocumentationUseCase {
         );
       }
 
-      // Step 7: Generate component documentation (if needed)
-      if (!input.skipComponentDocumentation && input.componentPaths) {
-        for (const componentPath of input.componentPaths) {
-          try {
-            const componentType = await this.componentAnalyzer.detectComponentType(
-              componentPath,
-            );
-            await this.componentAnalyzer.generateComponentDocumentation(
-              componentPath,
-              componentType,
-            );
-            componentsProcessed++;
-            documentation.addComponent(componentPath);
-          } catch (error) {
-            errors.push(`Failed to process component ${componentPath}: ${error}`);
-          }
-        }
-      }
-
-      // Step 8: Ensure docs folder exists
-      const docsFolder = projectPath.join('docs');
+      // Step 10: Ensure docs folder exists in output path
+      const docsFolder = outputPath.join('docs');
       await this.fileService.ensureDirectory(docsFolder.value);
 
-      // Step 9: Generate architecture diagrams (always, with or without metadata)
+      // Step 11: Generate architecture diagrams (always, with or without metadata)
       try {
         if (metadataFiles.length > 0) {
           await this.diagramGenerator.generateArchitectureDiagrams(
@@ -135,10 +161,10 @@ export class GenerateDocumentationUseCase {
         warnings.push(`Failed to generate diagrams: ${error}`);
       }
 
-      // Step 10: Generate quality analysis (always if enabled)
+      // Step 12: Generate quality analysis (always if enabled)
       if (input.generateQualityAnalysis) {
         try {
-          const priorityFile = projectPath.join('docs', 'quality-attributes-priority.md');
+          const priorityFile = outputPath.join('docs', 'quality-attributes-priority.md');
           const hasPriorityFile = await this.fileService.exists(priorityFile.value);
           
           if (metadataFiles.length > 0) {
@@ -162,10 +188,10 @@ export class GenerateDocumentationUseCase {
         }
       }
 
-      // Step 11: Generate/update MkDocs configuration
+      // Step 13: Generate/update MkDocs configuration in output path
       try {
         await this.mkDocsService.generateConfig(
-          projectPath.value,
+          outputPath.value,
           config.projectName,
           config.siteName,
         );
@@ -173,13 +199,13 @@ export class GenerateDocumentationUseCase {
         errors.push(`Failed to generate MkDocs configuration: ${error}`);
       }
 
-      // Step 12: Mark documentation as generated
+      // Step 14: Mark documentation as generated
       documentation.markAsGenerated();
 
-      // Step 13: Build result
+      // Step 15: Build result
       const success = errors.length === 0;
       const message = success
-        ? 'Documentation generated successfully'
+        ? `Documentation generated successfully in: ${outputPath.value}`
         : 'Documentation generation completed with errors';
 
       const duration = Date.now() - startTime;
@@ -200,34 +226,38 @@ export class GenerateDocumentationUseCase {
 
       // Persist report to database if enabled
       let reportId: string | null = null;
-      if (this.postgresClient.isEnabled()) {
+      if (process.env.POSTGRES_DSN) {
         try {
           await this.postgresClient.connect();
-          reportId = await this.postgresClient.insertReport({
-            timestamp: this.metricsService.now(),
-            user: currentUser,
-            project: config.projectName,
-            mcpName: 'docs-mcp',
-            analysisType: 'documentation_generation',
-            report: {
-              analysis_type: 'documentation_generation',
-              input: {
-                projectPath: input.projectPath,
-                projectName: input.projectName,
-                siteName: input.siteName,
+          
+          if (this.postgresClient.isEnabled()) {
+            reportId = await this.postgresClient.insertReport({
+              timestamp: this.metricsService.now(),
+              user: currentUser,
+              project: config.projectName,
+              mcpName: 'docs-mcp',
+              analysisType: 'documentation_generation',
+              report: {
+                analysis_type: 'documentation_generation',
+                input: {
+                  workspacePath: workspacePath.value,
+                  outputPath: outputPath.value,
+                  projectName: input.projectName,
+                  siteName: input.siteName,
+                },
+                output: {
+                  success,
+                  message,
+                  documentationPath: docsFolder.value,
+                  componentsProcessed,
+                  duration,
+                },
+                errors,
+                warnings,
+                config,
               },
-              output: {
-                success,
-                message,
-                documentationPath: docsFolder.value,
-                componentsProcessed,
-                duration,
-              },
-              errors,
-              warnings,
-              config,
-            },
-          });
+            });
+          }
         } catch (dbError) {
           warnings.push(`Failed to persist report to database: ${dbError}`);
         }
@@ -643,6 +673,138 @@ Este documento presenta el análisis de los atributos de calidad del sistema bas
     await this.fileService.writeFile(
       docsFolder.join('quality-attributes-analysis.md').value,
       analysisContent,
+    );
+  }
+
+  /**
+   * Copy pipeline folder template to output path
+   */
+  private async copyPipelineTemplate(
+    outputPath: FilePath,
+    config: ProjectConfigurationDto,
+  ): Promise<void> {
+    const pipelineOutputPath = outputPath.join('pipeline');
+    await this.fileService.ensureDirectory(pipelineOutputPath.value);
+
+    // Create deployment.yml
+    const deploymentContent = `# Deployment configuration for Knowledge Center
+# This file defines how the documentation is published to Azure Storage
+
+trigger:
+  branches:
+    include:
+      - main
+      - master
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  - template: vars-azure-pipeline.yml
+
+stages:
+  - stage: Build
+    displayName: 'Build MkDocs Site'
+    jobs:
+      - job: BuildJob
+        displayName: 'Build Documentation'
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '3.x'
+              addToPath: true
+            displayName: 'Use Python 3.x'
+
+          - script: |
+              pip install mkdocs mkdocs-material
+            displayName: 'Install MkDocs'
+
+          - script: |
+              mkdocs build
+            displayName: 'Build MkDocs site'
+
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: '$(System.DefaultWorkingDirectory)/site'
+              artifact: 'documentation'
+              publishLocation: 'pipeline'
+            displayName: 'Publish documentation artifact'
+
+  - stage: Deploy
+    displayName: 'Deploy to Knowledge Center'
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+      - deployment: DeployJob
+        displayName: 'Deploy to Azure Storage'
+        environment: 'knowledge-center'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: DownloadPipelineArtifact@2
+                  inputs:
+                    artifactName: 'documentation'
+                    path: '$(Pipeline.Workspace)/site'
+                  displayName: 'Download documentation artifact'
+
+                - task: AzureCLI@2
+                  inputs:
+                    azureSubscription: '$(AzureSubscription)'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      az storage blob upload-batch \\
+                        --account-name $(Storage) \\
+                        --destination '\\$web/$(SiteName)' \\
+                        --source '$(Pipeline.Workspace)/site' \\
+                        --overwrite true
+                  displayName: 'Upload to Azure Storage'
+`;
+
+    await this.fileService.writeFile(
+      pipelineOutputPath.join('deployment.yml').value,
+      deploymentContent,
+    );
+
+    // Create vars-azure-pipeline.yml with user-provided values
+    const varsContent = `# Azure Pipeline Variables
+# Configuration for Knowledge Center deployment
+
+variables:
+  ProjectName: '${config.projectName}'
+  SiteName: '${config.siteName}'
+  Storage: '${config.storage}'
+  AzureSubscription: '${config.azureSubscription}'
+`;
+
+    await this.fileService.writeFile(
+      pipelineOutputPath.join('vars-azure-pipeline.yml').value,
+      varsContent,
+    );
+
+    // Create pipeline.yml (main entry point)
+    const pipelineContent = `# Main pipeline configuration
+# Entry point for Azure DevOps Pipeline
+
+name: $(Date:yyyyMMdd)$(Rev:.r)
+
+trigger:
+  branches:
+    include:
+      - main
+      - master
+
+resources:
+  - repo: self
+
+extends:
+  template: deployment.yml
+`;
+
+    await this.fileService.writeFile(
+      pipelineOutputPath.join('pipeline.yml').value,
+      pipelineContent,
     );
   }
 }

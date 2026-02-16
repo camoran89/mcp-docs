@@ -2,10 +2,11 @@
  * DTO for documentation generation input
  */
 export interface GenerateDocumentationInput {
-  projectPath: string;
+  outputPath: string; // Where to create documentation (can be relative or absolute)
+  projectName: string; // Required - for vars-azure-pipeline.yml
+  siteName: string; // Required - for Knowledge Center URL
+  workspacePath?: string; // Optional - defaults to current workspace
   componentPaths?: string[];
-  projectName?: string;
-  siteName?: string;
   generateQualityAnalysis?: boolean;
   skipComponentDocumentation?: boolean;
 }
