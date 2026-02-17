@@ -74,6 +74,9 @@ export class GenerateDocumentationUseCase {
         // If relative, resolve from workspace
         resolvedOutputPath = path.resolve(workspacePath.value, resolvedOutputPath);
       }
+      
+      // Create subfolder with projectName
+      resolvedOutputPath = path.join(resolvedOutputPath, input.projectName);
       const outputPath = FilePath.create(resolvedOutputPath);
       
       // Create output directory if it doesn't exist
