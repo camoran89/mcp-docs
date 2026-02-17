@@ -12,6 +12,14 @@ export interface GenerateDocumentationInput {
 }
 
 /**
+ * DTO for a generated file (path + content)
+ */
+export interface GeneratedFileDto {
+  relativePath: string; // Relative path within output folder (e.g., "docs/index.md")
+  content: string; // File content
+}
+
+/**
  * DTO for documentation generation output
  */
 export interface GenerateDocumentationOutput {
@@ -22,6 +30,7 @@ export interface GenerateDocumentationOutput {
   errors: string[];
   warnings: string[];
   reportId?: string;
+  generatedFiles?: GeneratedFileDto[]; // Files to create (for remote MCP mode)
 }
 
 /**
