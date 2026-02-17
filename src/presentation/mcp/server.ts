@@ -328,6 +328,14 @@ async function handleToolCall(
           // Validate input
           const input = GenerateDocsInputSchema.parse(toolArgs);
 
+          // Debug: Log received parameters
+          console.error(`[DEBUG] generate_documentation received:`);
+          console.error(`  outputPath: ${input.outputPath}`);
+          console.error(`  projectName: ${input.projectName}`);
+          console.error(`  siteName: ${input.siteName}`);
+          console.error(`  workspacePath: ${input.workspacePath || 'NOT PROVIDED (will use cwd)'}`);
+          console.error(`  process.cwd(): ${process.cwd()}`);
+
           // Execute use case
           const result = await generateDocUseCase.execute(input);
 
