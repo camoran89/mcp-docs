@@ -401,15 +401,22 @@ async function handleToolCall(
             }
 
             // Detect components (classes, modules, services)
+            const pythonKeywords = new Set(['and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue', 'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from', 'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal', 'not', 'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield']);
+            
             for (const file of input.sourceFiles) {
               const fileName = file.path.split('/').pop() || file.path;
               
-              // Detect Python classes/functions
+              // Detect Python classes - require line start (with optional whitespace/decorator) and uppercase first letter
               if (file.path.endsWith('.py')) {
-                const classMatches = file.content.matchAll(/class\s+(\w+)/g);
+                // Match "class ClassName" at start of line or after decorator
+                const classMatches = file.content.matchAll(/^[ \t]*(?:@\w+.*\n[ \t]*)?class\s+([A-Z][A-Za-z0-9_]*)/gm);
                 for (const match of classMatches) {
+                  const className = match[1];
+                  // Skip if accidentally captured a Python keyword
+                  if (pythonKeywords.has(className.toLowerCase())) continue;
+                  
                   detectedComponents.push({
-                    name: match[1],
+                    name: className,
                     type: 'Class',
                     path: file.path,
                     description: `Python class in ${fileName}`
@@ -417,18 +424,20 @@ async function handleToolCall(
                 }
               }
               
-              // Detect TypeScript/JavaScript classes and exports
+              // Detect TypeScript/JavaScript classes and exports - require uppercase first letter
               if (file.path.endsWith('.ts') || file.path.endsWith('.js')) {
-                const classMatches = file.content.matchAll(/(?:export\s+)?class\s+(\w+)/g);
+                // Match "export class ClassName" or "class ClassName" at line start
+                const classMatches = file.content.matchAll(/^[ \t]*(?:export\s+)?(?:abstract\s+)?class\s+([A-Z][A-Za-z0-9_]*)/gm);
                 for (const match of classMatches) {
+                  const className = match[1];
                   let componentType = 'Class';
-                  if (match[1].includes('Service')) componentType = 'Service';
-                  else if (match[1].includes('Controller')) componentType = 'Controller';
-                  else if (match[1].includes('Repository')) componentType = 'Repository';
-                  else if (match[1].includes('UseCase')) componentType = 'Use Case';
+                  if (className.includes('Service')) componentType = 'Service';
+                  else if (className.includes('Controller')) componentType = 'Controller';
+                  else if (className.includes('Repository')) componentType = 'Repository';
+                  else if (className.includes('UseCase')) componentType = 'Use Case';
                   
                   detectedComponents.push({
-                    name: match[1],
+                    name: className,
                     type: componentType,
                     path: file.path,
                     description: `${componentType} in ${fileName}`
