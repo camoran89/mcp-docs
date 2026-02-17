@@ -77,6 +77,14 @@ export class GenerateDocumentationUseCase {
       
       // Create subfolder with projectName
       resolvedOutputPath = path.join(resolvedOutputPath, input.projectName);
+      
+      // Debug logging
+      console.error(`[DEBUG] Path resolution:`);
+      console.error(`  input.outputPath: ${input.outputPath}`);
+      console.error(`  input.projectName: ${input.projectName}`);
+      console.error(`  workspacePath.value: ${workspacePath.value}`);
+      console.error(`  FINAL resolvedOutputPath: ${resolvedOutputPath}`);
+      
       const outputPath = FilePath.create(resolvedOutputPath);
       
       // Create output directory if it doesn't exist
