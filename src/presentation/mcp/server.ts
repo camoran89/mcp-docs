@@ -37,7 +37,14 @@ const GenerateDocsInputSchema = z.object({
   workspacePath: z
     .string()
     .optional()
-    .describe('Path to the project workspace to document (optional, defaults to current directory)'),
+    .describe('Path to the project workspace to document (optional, for reference only in remote mode)'),
+  sourceFiles: z
+    .array(z.object({
+      path: z.string().describe('Relative file path within the project'),
+      content: z.string().describe('File content')
+    }))
+    .optional()
+    .describe('Array of source files to analyze. Each file has path and content. Required for remote MCP to analyze the project.'),
   componentPaths: z
     .array(z.string())
     .optional()
@@ -334,11 +341,115 @@ async function handleToolCall(
           console.error(`  projectName: ${input.projectName}`);
           console.error(`  siteName: ${input.siteName}`);
           console.error(`  workspacePath: ${input.workspacePath || 'NOT PROVIDED'}`);
-          console.error(`  Running in REMOTE mode - will return file contents for client to create`);
+          console.error(`  sourceFiles: ${input.sourceFiles ? input.sourceFiles.length + ' files' : 'NOT PROVIDED'}`);
+          console.error(`  Running in REMOTE mode - will analyze sourceFiles and return file contents`);
 
           // In remote/container mode, generate file contents and return them
           // The client (VS Code/Copilot) will create the files locally
           const basePath = `${input.outputPath}/${input.projectName}`;
+          
+          // Analyze source files if provided
+          let detectedStack = 'Unknown';
+          let detectedComponents: Array<{ name: string; type: string; path: string; description: string }> = [];
+          let technologies: string[] = [];
+          let projectDescription = `Technical documentation for ${input.projectName}`;
+
+          if (input.sourceFiles && input.sourceFiles.length > 0) {
+            console.error(`[DEBUG] Analyzing ${input.sourceFiles.length} source files...`);
+            
+            // Detect stack from file extensions and content
+            const extensions = input.sourceFiles.map(f => f.path.split('.').pop()?.toLowerCase() || '');
+            const hasTS = extensions.includes('ts') || extensions.includes('tsx');
+            const hasJS = extensions.includes('js') || extensions.includes('jsx');
+            const hasPy = extensions.includes('py');
+            const hasJava = extensions.includes('java');
+            const hasCSharp = extensions.includes('cs');
+            const hasGo = extensions.includes('go');
+
+            if (hasPy) {
+              detectedStack = 'Python';
+              technologies.push('Python');
+              // Check for frameworks
+              const hasFlask = input.sourceFiles.some(f => f.content.includes('from flask') || f.content.includes('import flask'));
+              const hasFastAPI = input.sourceFiles.some(f => f.content.includes('from fastapi') || f.content.includes('FastAPI'));
+              const hasDjango = input.sourceFiles.some(f => f.content.includes('from django') || f.content.includes('import django'));
+              if (hasFastAPI) technologies.push('FastAPI');
+              if (hasFlask) technologies.push('Flask');
+              if (hasDjango) technologies.push('Django');
+            } else if (hasTS || hasJS) {
+              detectedStack = hasTS ? 'TypeScript' : 'JavaScript';
+              technologies.push(detectedStack);
+              const hasNest = input.sourceFiles.some(f => f.content.includes('@nestjs') || f.content.includes('NestFactory'));
+              const hasExpress = input.sourceFiles.some(f => f.content.includes('express()') || f.content.includes('from express'));
+              const hasReact = input.sourceFiles.some(f => f.content.includes('from react') || f.content.includes("from 'react'"));
+              const hasAngular = input.sourceFiles.some(f => f.content.includes('@angular') || f.content.includes('@Component'));
+              if (hasNest) technologies.push('NestJS');
+              if (hasExpress) technologies.push('Express');
+              if (hasReact) technologies.push('React');
+              if (hasAngular) technologies.push('Angular');
+            } else if (hasJava) {
+              detectedStack = 'Java';
+              technologies.push('Java');
+              const hasSpring = input.sourceFiles.some(f => f.content.includes('springframework') || f.content.includes('@SpringBootApplication'));
+              if (hasSpring) technologies.push('Spring Boot');
+            } else if (hasCSharp) {
+              detectedStack = '.NET';
+              technologies.push('C#', '.NET');
+            } else if (hasGo) {
+              detectedStack = 'Go';
+              technologies.push('Go/Golang');
+            }
+
+            // Detect components (classes, modules, services)
+            for (const file of input.sourceFiles) {
+              const fileName = file.path.split('/').pop() || file.path;
+              
+              // Detect Python classes/functions
+              if (file.path.endsWith('.py')) {
+                const classMatches = file.content.matchAll(/class\s+(\w+)/g);
+                for (const match of classMatches) {
+                  detectedComponents.push({
+                    name: match[1],
+                    type: 'Class',
+                    path: file.path,
+                    description: `Python class in ${fileName}`
+                  });
+                }
+              }
+              
+              // Detect TypeScript/JavaScript classes and exports
+              if (file.path.endsWith('.ts') || file.path.endsWith('.js')) {
+                const classMatches = file.content.matchAll(/(?:export\s+)?class\s+(\w+)/g);
+                for (const match of classMatches) {
+                  let componentType = 'Class';
+                  if (match[1].includes('Service')) componentType = 'Service';
+                  else if (match[1].includes('Controller')) componentType = 'Controller';
+                  else if (match[1].includes('Repository')) componentType = 'Repository';
+                  else if (match[1].includes('UseCase')) componentType = 'Use Case';
+                  
+                  detectedComponents.push({
+                    name: match[1],
+                    type: componentType,
+                    path: file.path,
+                    description: `${componentType} in ${fileName}`
+                  });
+                }
+              }
+            }
+
+            // Extract README description if available
+            const readmeFile = input.sourceFiles.find(f => f.path.toLowerCase().includes('readme'));
+            if (readmeFile) {
+              const firstParagraph = readmeFile.content.split('\n\n')[1] || '';
+              if (firstParagraph && firstParagraph.length > 20 && firstParagraph.length < 500) {
+                projectDescription = firstParagraph.replace(/[#\*\`]/g, '').trim();
+              }
+            }
+
+            console.error(`[DEBUG] Detected stack: ${detectedStack}`);
+            console.error(`[DEBUG] Technologies: ${technologies.join(', ')}`);
+            console.error(`[DEBUG] Components found: ${detectedComponents.length}`);
+          }
           
           // Generate all documentation files content
           const generatedFiles: Array<{ path: string; content: string }> = [];
@@ -507,16 +618,20 @@ nav:
             path: `${basePath}/docs/index.md`,
             content: `# ${input.projectName}
 
-Welcome to the technical documentation for **${input.projectName}**.
+${projectDescription}
 
 ## Overview
 
 This documentation provides comprehensive technical information about the project architecture, components, and quality attributes.
 
+## Technology Stack
+
+${technologies.length > 0 ? technologies.map(t => `- **${t}**`).join('\n') : '*Not detected - provide sourceFiles for analysis*'}
+
 ## Quick Links
 
 - [Architecture Overview](architecture/overview.md)
-- [Components](components/index.md)
+- [Components](components/index.md) ${detectedComponents.length > 0 ? `(${detectedComponents.length} detected)` : ''}
 - [Quality Analysis](quality/analysis.md)
 
 ## Project Information
@@ -525,6 +640,8 @@ This documentation provides comprehensive technical information about the projec
 |----------|-------|
 | Project Name | ${input.projectName} |
 | Site Name | ${input.siteName} |
+| Detected Stack | ${detectedStack} |
+| Components | ${detectedComponents.length} |
 | Knowledge Center URL | [${input.siteName}](https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/) |
 
 ---
@@ -541,6 +658,14 @@ This documentation provides comprehensive technical information about the projec
 
 This document describes the high-level architecture of **${input.projectName}**.
 
+## Detected Stack
+
+**Primary Technology:** ${detectedStack}
+
+### Technologies Used
+
+${technologies.length > 0 ? technologies.map(t => `- ${t}`).join('\n') : '*Provide sourceFiles parameter for automatic detection*'}
+
 ## System Context
 
 *Describe the system context and external dependencies here.*
@@ -549,15 +674,16 @@ This document describes the high-level architecture of **${input.projectName}**.
 
 *Add container/component diagrams here.*
 
-## Technology Stack
-
-*List the technologies used in the project.*
-
 ## Key Decisions
 
 *Document important architectural decisions (ADRs).*
 `
           });
+
+          // Generate component diagram based on detected components
+          const componentDiagramNodes = detectedComponents.length > 0 
+            ? detectedComponents.slice(0, 10).map((c, i) => `    ${String.fromCharCode(65 + i)}[${c.name}]`).join('\n')
+            : '    A[Client] --> B[API Gateway]\n    B --> C[Service]\n    C --> D[Database]';
 
           generatedFiles.push({
             path: `${basePath}/docs/architecture/diagrams.md`,
@@ -567,10 +693,14 @@ This document describes the high-level architecture of **${input.projectName}**.
 
 \`\`\`mermaid
 graph TD
-    A[Client] --> B[API Gateway]
-    B --> C[Service]
-    C --> D[Database]
+${componentDiagramNodes}
 \`\`\`
+
+## Detected Components
+
+${detectedComponents.length > 0 
+  ? detectedComponents.map(c => `- **${c.name}** (${c.type}) - ${c.path}`).join('\n')
+  : '*No components detected. Provide sourceFiles for automatic detection.*'}
 
 ## Sequence Diagram
 
@@ -582,6 +712,11 @@ graph TD
 `
           });
 
+          // Generate components documentation
+          const componentsTable = detectedComponents.length > 0
+            ? detectedComponents.map(c => `| ${c.name} | ${c.type} | ${c.description} |`).join('\n')
+            : '| *TBD* | *TBD* | *Provide sourceFiles for analysis* |';
+
           generatedFiles.push({
             path: `${basePath}/docs/components/index.md`,
             content: `# Components
@@ -590,13 +725,14 @@ graph TD
 
 This section documents the individual components of **${input.projectName}**.
 
-## Component List
+**Detected Stack**: ${detectedStack}
+**Technologies**: ${technologies.length > 0 ? technologies.join(', ') : 'Not detected'}
 
-*Components will be documented here after analysis.*
+## Component List
 
 | Component | Type | Description |
 |-----------|------|-------------|
-| *TBD* | *TBD* | *TBD* |
+${componentsTable}
 
 ## Adding Component Documentation
 
@@ -1073,6 +1209,18 @@ This document analyzes the quality attributes of **${input.projectName}**.
                       siteName: { type: 'string', description: 'Site name for Knowledge Center URL (e.g., "kcs-mcp-guidelines")' },
                       workspacePath: { type: 'string', description: 'Path to the project source code to document (optional, defaults to current working directory)' },
                       componentPaths: { type: 'array', items: { type: 'string' }, description: 'Array of component paths to document' },
+                      sourceFiles: { 
+                        type: 'array', 
+                        items: { 
+                          type: 'object',
+                          properties: {
+                            path: { type: 'string', description: 'File path relative to project root' },
+                            content: { type: 'string', description: 'File content' }
+                          },
+                          required: ['path', 'content']
+                        }, 
+                        description: 'Array of source files to analyze. Since MCP runs remotely, Copilot must read files locally and pass them here.' 
+                      },
                       generateQualityAnalysis: { type: 'boolean', description: 'Generate quality attributes analysis', default: true },
                       skipComponentDocumentation: { type: 'boolean', description: 'Skip component-level documentation', default: false }
                     },
