@@ -333,59 +333,334 @@ async function handleToolCall(
           console.error(`  outputPath: ${input.outputPath}`);
           console.error(`  projectName: ${input.projectName}`);
           console.error(`  siteName: ${input.siteName}`);
-          console.error(`  workspacePath: ${input.workspacePath || 'NOT PROVIDED (will use cwd)'}`);
-          console.error(`  process.cwd(): ${process.cwd()}`);
+          console.error(`  workspacePath: ${input.workspacePath || 'NOT PROVIDED'}`);
+          console.error(`  Running in REMOTE mode - will return file contents for client to create`);
 
-          // Execute use case
-          const result = await generateDocUseCase.execute(input);
+          // In remote/container mode, generate file contents and return them
+          // The client (VS Code/Copilot) will create the files locally
+          const basePath = `${input.outputPath}/${input.projectName}`;
+          
+          // Generate all documentation files content
+          const generatedFiles: Array<{ path: string; content: string }> = [];
 
-          // Format response
-          let responseText = `# Documentation Generation Results\n\n`;
-          responseText += `**Status**: ${result.success ? '✅ Success' : '❌ Failed'}\n\n`;
-          responseText += `**Message**: ${result.message}\n\n`;
-          responseText += `**Documentation Path**: ${result.documentationPath}\n\n`;
-          responseText += `**Components Processed**: ${result.componentsProcessed}\n\n`;
+          // 1. Pipeline files
+          generatedFiles.push({
+            path: `${basePath}/pipeline/vars-azure-pipeline.yml`,
+            content: `# Azure Pipeline Variables
+# Configuration for Knowledge Center deployment
 
-          if (result.reportId) {
-            responseText += `**Report ID**: ${result.reportId}\n\n`;
+variables:
+  ProjectName: '${input.projectName}'
+  SiteName: '${input.siteName}'
+  Storage: 'knowledgecentersatrack'
+  AzureSubscription: 'knowledge-center'
+`
+          });
+
+          generatedFiles.push({
+            path: `${basePath}/pipeline/pipeline.yml`,
+            content: `# Main pipeline configuration
+name: $(Date:yyyyMMdd)$(Rev:.r)
+
+trigger:
+  branches:
+    include:
+      - main
+      - master
+
+resources:
+  - repo: self
+
+extends:
+  template: deployment.yml
+`
+          });
+
+          generatedFiles.push({
+            path: `${basePath}/pipeline/deployment.yml`,
+            content: `# Deployment configuration for Knowledge Center
+trigger:
+  branches:
+    include:
+      - main
+      - master
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  - template: vars-azure-pipeline.yml
+
+stages:
+  - stage: Build
+    displayName: 'Build MkDocs Site'
+    jobs:
+      - job: BuildJob
+        displayName: 'Build Documentation'
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '3.x'
+              addToPath: true
+            displayName: 'Use Python 3.x'
+
+          - script: |
+              pip install mkdocs mkdocs-material
+            displayName: 'Install MkDocs'
+
+          - script: |
+              mkdocs build
+            displayName: 'Build MkDocs site'
+
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: '\$(System.DefaultWorkingDirectory)/site'
+              artifact: 'documentation'
+              publishLocation: 'pipeline'
+            displayName: 'Publish documentation artifact'
+
+  - stage: Deploy
+    displayName: 'Deploy to Knowledge Center'
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+      - deployment: DeployJob
+        displayName: 'Deploy to Azure Storage'
+        environment: 'knowledge-center'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: DownloadPipelineArtifact@2
+                  inputs:
+                    artifactName: 'documentation'
+                    path: '\$(Pipeline.Workspace)/site'
+                  displayName: 'Download documentation artifact'
+
+                - task: AzureCLI@2
+                  inputs:
+                    azureSubscription: '\$(AzureSubscription)'
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      az storage blob upload-batch \\
+                        --account-name \$(Storage) \\
+                        --destination '\\$web/\$(SiteName)' \\
+                        --source '\$(Pipeline.Workspace)/site' \\
+                        --overwrite true
+                  displayName: 'Upload to Azure Storage'
+`
+          });
+
+          // 2. MkDocs configuration
+          generatedFiles.push({
+            path: `${basePath}/mkdocs.yml`,
+            content: `site_name: ${input.projectName}
+site_url: https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/
+site_description: Technical documentation for ${input.projectName}
+site_author: Satrack
+
+theme:
+  name: material
+  language: es
+  palette:
+    - scheme: default
+      primary: blue
+      accent: light blue
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: blue
+      accent: light blue
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - search.highlight
+    - content.code.copy
+
+markdown_extensions:
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Architecture:
+    - Overview: architecture/overview.md
+    - Diagrams: architecture/diagrams.md
+  - Components: components/index.md
+  - Quality:
+    - Analysis: quality/analysis.md
+`
+          });
+
+          // 3. Documentation files
+          generatedFiles.push({
+            path: `${basePath}/docs/index.md`,
+            content: `# ${input.projectName}
+
+Welcome to the technical documentation for **${input.projectName}**.
+
+## Overview
+
+This documentation provides comprehensive technical information about the project architecture, components, and quality attributes.
+
+## Quick Links
+
+- [Architecture Overview](architecture/overview.md)
+- [Components](components/index.md)
+- [Quality Analysis](quality/analysis.md)
+
+## Project Information
+
+| Property | Value |
+|----------|-------|
+| Project Name | ${input.projectName} |
+| Site Name | ${input.siteName} |
+| Knowledge Center URL | [${input.siteName}](https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/) |
+
+---
+
+*Documentation generated by Satrack MCP Docs Generator*
+`
+          });
+
+          generatedFiles.push({
+            path: `${basePath}/docs/architecture/overview.md`,
+            content: `# Architecture Overview
+
+## Introduction
+
+This document describes the high-level architecture of **${input.projectName}**.
+
+## System Context
+
+*Describe the system context and external dependencies here.*
+
+## Container Diagram
+
+*Add container/component diagrams here.*
+
+## Technology Stack
+
+*List the technologies used in the project.*
+
+## Key Decisions
+
+*Document important architectural decisions (ADRs).*
+`
+          });
+
+          generatedFiles.push({
+            path: `${basePath}/docs/architecture/diagrams.md`,
+            content: `# Architecture Diagrams
+
+## Component Diagram
+
+\`\`\`mermaid
+graph TD
+    A[Client] --> B[API Gateway]
+    B --> C[Service]
+    C --> D[Database]
+\`\`\`
+
+## Sequence Diagram
+
+*Add sequence diagrams for key flows.*
+
+## Deployment Diagram
+
+*Add deployment/infrastructure diagrams.*
+`
+          });
+
+          generatedFiles.push({
+            path: `${basePath}/docs/components/index.md`,
+            content: `# Components
+
+## Overview
+
+This section documents the individual components of **${input.projectName}**.
+
+## Component List
+
+*Components will be documented here after analysis.*
+
+| Component | Type | Description |
+|-----------|------|-------------|
+| *TBD* | *TBD* | *TBD* |
+
+## Adding Component Documentation
+
+To document a component, create a new file in this directory following the naming convention:
+
+\`component-name.md\`
+`
+          });
+
+          generatedFiles.push({
+            path: `${basePath}/docs/quality/analysis.md`,
+            content: `# Quality Attributes Analysis
+
+## Overview
+
+This document analyzes the quality attributes of **${input.projectName}**.
+
+## Quality Attributes
+
+### Performance
+*Analysis pending*
+
+### Security
+*Analysis pending*
+
+### Maintainability
+*Analysis pending*
+
+### Scalability
+*Analysis pending*
+
+### Reliability
+*Analysis pending*
+
+## Recommendations
+
+*Recommendations will be added after analysis.*
+`
+          });
+
+          // Format response with file creation instructions
+          let responseText = `# 📚 Documentation Generation - Files to Create\n\n`;
+          responseText += `**Project**: ${input.projectName}\n`;
+          responseText += `**Site Name**: ${input.siteName}\n`;
+          responseText += `**Output Path**: ${basePath}\n`;
+          responseText += `**Knowledge Center URL**: https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/\n\n`;
+          responseText += `---\n\n`;
+          responseText += `## ⚠️ IMPORTANT: Create these files locally\n\n`;
+          responseText += `The MCP server runs remotely and cannot create files on your machine.\n`;
+          responseText += `**You must create the following ${generatedFiles.length} files:**\n\n`;
+
+          // List all files with their content
+          for (const file of generatedFiles) {
+            responseText += `### 📄 \`${file.path}\`\n\n`;
+            responseText += `\`\`\`yaml\n${file.content}\`\`\`\n\n`;
           }
 
-          if (result.warnings.length > 0) {
-            responseText += `## ⚠️ Warnings\n\n`;
-            result.warnings.forEach((warning: string) => {
-              responseText += `- ${warning}\n`;
-            });
-            responseText += '\n';
-          }
-
-          if (result.errors.length > 0) {
-            responseText += `## ❌ Errors\n\n`;
-            result.errors.forEach((error: string) => {
-              responseText += `- ${error}\n`;
-            });
-            responseText += '\n';
-          }
-
-          if (result.success) {
-            responseText += `## ✅ Documentation Generated Successfully!\n\n`;
-            responseText += `**Output Path**: ${input.outputPath}\n\n`;
-            
-            // Show URL based on siteName provided
-            responseText += `**Knowledge Center URL**: https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/\n\n`;
-            
-            responseText += `---\n\n`;
-            responseText += `## 📋 Next Steps\n\n`;
-            responseText += `1. Review the generated documentation in \`${result.documentationPath}\`\n`;
-            responseText += `2. Navigate to: \`cd ${input.outputPath}\`\n`;
-            responseText += `3. Test locally: \`mkdocs serve\`\n`;
-            responseText += `4. Commit and push to your git repository\n`;
-            responseText += `5. Configure Azure DevOps pipeline to deploy automatically\n\n`;
-            
-            responseText += `**Pipeline files created:**\n`;
-            responseText += `- \`pipeline/deployment.yml\` - Deployment configuration\n`;
-            responseText += `- \`pipeline/vars-azure-pipeline.yml\` - Variables (ProjectName: ${input.projectName}, SiteName: ${input.siteName})\n`;
-            responseText += `- \`pipeline/pipeline.yml\` - Main pipeline entry point\n`;
-          }
+          responseText += `---\n\n`;
+          responseText += `## 📋 Next Steps\n\n`;
+          responseText += `1. **Create all files above** in the specified paths\n`;
+          responseText += `2. Navigate to: \`cd ${basePath}\`\n`;
+          responseText += `3. Test locally: \`mkdocs serve\`\n`;
+          responseText += `4. Commit and push to your git repository\n`;
+          responseText += `5. Configure Azure DevOps pipeline for automatic deployment\n`;
 
           return {
             content: [

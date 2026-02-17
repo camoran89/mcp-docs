@@ -1,6 +1,6 @@
 {
   "name": "@satrack/mcp-docs-generator",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "MCP Server para generación automática de documentación técnica de proyectos Satrack",
   "main": "dist/presentation/mcp/server.js",
   "type": "module",
