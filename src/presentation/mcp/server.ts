@@ -31,9 +31,13 @@ import { z } from 'zod';
 
 // Input schema for documentation generation
 const GenerateDocsInputSchema = z.object({
-  outputPath: z.string().describe('Path where documentation will be created (can be relative or absolute)'),
-  projectName: z.string().describe('Project name for vars-azure-pipeline.yml (e.g., "knowledge-reports-speeding")'),
+  outputPath: z.string().describe('Base path where documentation folder will be created. A subfolder with projectName will be created automatically (e.g., if outputPath="C:/docs" and projectName="my-api", creates "C:/docs/my-api/")'),
+  projectName: z.string().describe('Project name for vars-azure-pipeline.yml and documentation folder name (e.g., "knowledge-reports-speeding")'),
   siteName: z.string().describe('Site name for Knowledge Center URL (e.g., "kcs-reports-speeding")'),
+  workspacePath: z
+    .string()
+    .optional()
+    .describe('Path to the project workspace to document (optional, defaults to current directory)'),
   componentPaths: z
     .array(z.string())
     .optional()
