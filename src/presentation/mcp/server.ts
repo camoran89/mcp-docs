@@ -129,28 +129,32 @@ async function initializeServer(): Promise<void> {
         name: 'generate_documentation',
         description: 
           'Generate complete technical documentation for a Satrack project. ' +
-          'Analyzes the current VSCode workspace and creates documentation in a separate output directory. ' +
+          'Analyzes source code from workspacePath and creates documentation in outputPath/projectName folder. ' +
           'This tool automates: ' +
           '1) Analyzing workspace source code, ' +
           '2) Generating architecture diagrams, ' +
           '3) Creating quality attribute analysis, ' +
           '4) Building MkDocs site structure in output path, ' +
           '5) Copying pipeline configuration for Azure DevOps deployment. ' +
-          'Users must provide: outputPath, projectName, and siteName.',
+          'Required: outputPath, projectName, siteName. Optional: workspacePath (defaults to current directory).',
         inputSchema: {
           type: 'object',
           properties: {
             outputPath: {
               type: 'string',
-              description: 'Path where documentation will be created (relative or absolute, e.g., "../my-project-docs")',
+              description: 'Base path where documentation folder will be created. A subfolder with projectName will be created automatically (e.g., outputPath="C:/docs" + projectName="my-api" creates "C:/docs/my-api/")',
             },
             projectName: {
               type: 'string',
-              description: 'Project name for vars-azure-pipeline.yml (e.g., "knowledge-reports-speeding")',
+              description: 'Project name for Azure pipeline and documentation folder name (e.g., "mcp-guidelines-docs")',
             },
             siteName: {
               type: 'string',
-              description: 'Site name for Knowledge Center URL (e.g., "kcs-reports-speeding")',
+              description: 'Site name for Knowledge Center URL (e.g., "kcs-mcp-guidelines")',
+            },
+            workspacePath: {
+              type: 'string',
+              description: 'Path to the project source code to document (optional, defaults to current working directory)',
             },
             componentPaths: {
               type: 'array',
@@ -777,18 +781,19 @@ async function handleToolCall(
               const tools = [
                 {
                   name: 'generate_documentation',
-                  description: 'Generate complete technical documentation for a Satrack project',
+                  description: 'Generate complete technical documentation for a Satrack project. Creates documentation in outputPath/projectName folder.',
                   inputSchema: {
                     type: 'object',
                     properties: {
-                      projectPath: { type: 'string', description: 'Absolute path to the project root directory' },
+                      outputPath: { type: 'string', description: 'Base path where documentation folder will be created. A subfolder with projectName will be created automatically (e.g., outputPath="C:/docs" + projectName="my-api" creates "C:/docs/my-api/")' },
+                      projectName: { type: 'string', description: 'Project name for Azure pipeline and documentation folder name (e.g., "mcp-guidelines-docs")' },
+                      siteName: { type: 'string', description: 'Site name for Knowledge Center URL (e.g., "kcs-mcp-guidelines")' },
+                      workspacePath: { type: 'string', description: 'Path to the project source code to document (optional, defaults to current working directory)' },
                       componentPaths: { type: 'array', items: { type: 'string' }, description: 'Array of component paths to document' },
-                      projectName: { type: 'string', description: 'Project name' },
-                      siteName: { type: 'string', description: 'Site name for MkDocs' },
                       generateQualityAnalysis: { type: 'boolean', description: 'Generate quality attributes analysis', default: true },
                       skipComponentDocumentation: { type: 'boolean', description: 'Skip component-level documentation', default: false }
                     },
-                    required: ['projectPath']
+                    required: ['outputPath', 'projectName', 'siteName']
                   }
                 },
                 {
