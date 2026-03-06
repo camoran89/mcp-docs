@@ -96,6 +96,33 @@ const PublishDocumentationInputSchema = z.object({
 
 type PublishDocumentationInput = z.infer<typeof PublishDocumentationInputSchema>;
 
+// Input schema for architecture documentation (multi-project)
+const ProjectEntrySchema = z.object({
+  projectName: z.string().describe('Individual project name (e.g., "fleet-frontend", "tracking-api")'),
+  type: z.string().describe('Project type: "frontend", "backend", "api-gateway", "persistence", "shared-library", "worker", "messaging", etc.'),
+  workspacePath: z.string().optional().describe('Path to this project source code (optional)'),
+  sourceFiles: z.array(z.object({
+    path: z.string().describe('Relative file path within the project'),
+    content: z.string().describe('File content'),
+  })).optional().describe('Source files for remote analysis'),
+  componentPaths: z.array(z.string()).optional().describe('Component paths to document within this project'),
+  description: z.string().optional().describe('Brief description of this project role in the architecture'),
+});
+
+const GenerateArchitectureDocsInputSchema = z.object({
+  outputPath: z.string().describe('Base path where architecture documentation folder will be created'),
+  architectureName: z.string().describe('Name for the shared architecture (e.g., "fleet-management-platform")'),
+  siteName: z.string().describe('Site name for Knowledge Center URL (e.g., "kcs-fleet-management")'),
+  rootPath: z.string().optional().describe('Path to a root folder containing multiple project subfolders. Each subfolder will be auto-discovered as a project. Use this instead of listing projects manually when all projects are in a single parent directory.'),
+  projects: z.array(ProjectEntrySchema).optional().describe('Array of projects that compose this architecture. Optional if rootPath is provided (projects will be auto-discovered from subfolders).'),
+  generateQualityAnalysis: z.boolean().optional().default(true).describe('Whether to generate quality attributes analysis (default: true)'),
+  skipComponentDocumentation: z.boolean().optional().default(false).describe('Skip component-level documentation generation (default: false)'),
+}).refine(data => data.rootPath || (data.projects && data.projects.length > 0), {
+  message: 'Either rootPath or projects (with at least 1 project) must be provided',
+});
+
+type GenerateArchitectureDocsInput = z.infer<typeof GenerateArchitectureDocsInputSchema>;
+
 /**
  * Initialize MCP Server
  */
@@ -307,6 +334,92 @@ async function initializeServer(): Promise<void> {
             },
           },
           required: ['projectPath'],
+        },
+      },
+      {
+        name: 'generate_architecture_documentation',
+        description:
+          'Generate unified technical documentation for a shared architecture composed of multiple projects. ' +
+          'Use this when you need to document an architecture with multiple frontends, backend services, ' +
+          'databases, or other systems that work together. ' +
+          'You can either: (A) provide a rootPath pointing to a folder that contains all project subfolders ' +
+          '(auto-discovers each subfolder as a project), or (B) list each project manually in the projects array. ' +
+          'Each project is analyzed individually and then combined into a single cohesive documentation ' +
+          'showing how all projects interact. ' +
+          'Creates: architecture diagrams showing inter-project communication, per-project component docs, ' +
+          'unified quality analysis, and MkDocs site structure.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            outputPath: {
+              type: 'string',
+              description: 'Base path where architecture documentation folder will be created',
+            },
+            architectureName: {
+              type: 'string',
+              description: 'Name for the shared architecture (e.g., "fleet-management-platform")',
+            },
+            siteName: {
+              type: 'string',
+              description: 'Site name for Knowledge Center URL (e.g., "kcs-fleet-management")',
+            },
+            rootPath: {
+              type: 'string',
+              description: 'Path to a root folder containing multiple project subfolders. Each subfolder is auto-discovered as a project. Use this instead of listing projects manually.',
+            },
+            projects: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  projectName: {
+                    type: 'string',
+                    description: 'Individual project name (e.g., "fleet-frontend", "tracking-api")',
+                  },
+                  type: {
+                    type: 'string',
+                    description: 'Project type: "frontend", "backend", "api-gateway", "persistence", "shared-library", "worker", "messaging"',
+                  },
+                  workspacePath: {
+                    type: 'string',
+                    description: 'Path to project source code (optional)',
+                  },
+                  sourceFiles: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        path: { type: 'string', description: 'Relative file path' },
+                        content: { type: 'string', description: 'File content' },
+                      },
+                      required: ['path', 'content'],
+                    },
+                    description: 'Source files for remote analysis',
+                  },
+                  componentPaths: {
+                    type: 'array',
+                    items: { type: 'string' },
+                    description: 'Component paths to document within this project',
+                  },
+                  description: {
+                    type: 'string',
+                    description: 'Brief description of this project role in the architecture',
+                  },
+                },
+                required: ['projectName', 'type'],
+              },
+              description: 'Array of projects that compose this architecture. Optional if rootPath is provided.',
+            },
+            generateQualityAnalysis: {
+              type: 'boolean',
+              description: 'Whether to generate quality attributes analysis (default: true)',
+            },
+            skipComponentDocumentation: {
+              type: 'boolean',
+              description: 'Skip component-level documentation (default: false)',
+            },
+          },
+          required: ['outputPath', 'architectureName', 'siteName'],
         },
       },
     ];
@@ -1101,6 +1214,415 @@ This document analyzes the quality attributes of **${input.projectName}**.
           };
         }
 
+        case 'generate_architecture_documentation': {
+          const input = GenerateArchitectureDocsInputSchema.parse(toolArgs);
+
+          // Auto-discover projects from rootPath if provided
+          let resolvedProjects = input.projects || [];
+
+          if (input.rootPath && resolvedProjects.length === 0) {
+            console.error(`[DEBUG] Auto-discovering projects from rootPath: ${input.rootPath}`);
+            const fs = await import('fs');
+            const pathModule = await import('path');
+
+            if (!fs.existsSync(input.rootPath)) {
+              throw new Error(`rootPath does not exist: ${input.rootPath}`);
+            }
+
+            const entries = fs.readdirSync(input.rootPath, { withFileTypes: true });
+            const subdirs = entries.filter(e => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== '.git');
+
+            for (const dir of subdirs) {
+              const dirPath = pathModule.join(input.rootPath, dir.name);
+              const dirFiles = fs.readdirSync(dirPath).map(f => f.toLowerCase());
+
+              // Infer project type from files present
+              let inferredType = 'backend';
+              if (dirFiles.includes('angular.json') || dirFiles.some(f => f.includes('angular'))) {
+                inferredType = 'frontend';
+              } else if (dirFiles.includes('next.config.js') || dirFiles.includes('next.config.ts') || dirFiles.includes('next.config.mjs')) {
+                inferredType = 'frontend';
+              } else if (dirFiles.some(f => f.includes('react')) || dirFiles.includes('vite.config.ts') || dirFiles.includes('vite.config.js')) {
+                inferredType = 'frontend';
+              } else if (dirFiles.includes('docker-compose.yml') || dirFiles.includes('docker-compose.yaml')) {
+                // Check if it's a persistence/infra project
+                const composeContent = fs.readFileSync(pathModule.join(dirPath, dirFiles.find(f => f.startsWith('docker-compose'))!), 'utf-8');
+                if (composeContent.includes('postgres') || composeContent.includes('mysql') || composeContent.includes('mongo') || composeContent.includes('redis')) {
+                  inferredType = 'persistence';
+                }
+              } else if (dir.name.toLowerCase().includes('db') || dir.name.toLowerCase().includes('database') || dir.name.toLowerCase().includes('persistence')) {
+                inferredType = 'persistence';
+              } else if (dir.name.toLowerCase().includes('gateway')) {
+                inferredType = 'api-gateway';
+              } else if (dir.name.toLowerCase().includes('worker') || dir.name.toLowerCase().includes('job')) {
+                inferredType = 'worker';
+              } else if (dir.name.toLowerCase().includes('queue') || dir.name.toLowerCase().includes('messaging') || dir.name.toLowerCase().includes('event')) {
+                inferredType = 'messaging';
+              } else if (dir.name.toLowerCase().includes('shared') || dir.name.toLowerCase().includes('common') || dir.name.toLowerCase().includes('lib')) {
+                inferredType = 'shared-library';
+              } else if (dir.name.toLowerCase().includes('front') || dir.name.toLowerCase().includes('ui') || dir.name.toLowerCase().includes('web') || dir.name.toLowerCase().includes('client')) {
+                inferredType = 'frontend';
+              }
+
+              resolvedProjects.push({
+                projectName: dir.name,
+                type: inferredType,
+                workspacePath: dirPath,
+                description: `Auto-discovered ${inferredType} project`,
+              });
+              console.error(`  Discovered: ${dir.name} -> ${inferredType} (${dirPath})`);
+            }
+
+            if (resolvedProjects.length === 0) {
+              throw new Error(`No project subfolders found in rootPath: ${input.rootPath}`);
+            }
+            console.error(`[DEBUG] Auto-discovered ${resolvedProjects.length} projects from rootPath`);
+          }
+
+          console.error(`[DEBUG] generate_architecture_documentation received:`);
+          console.error(`  architectureName: ${input.architectureName}`);
+          console.error(`  siteName: ${input.siteName}`);
+          console.error(`  rootPath: ${input.rootPath || 'NOT PROVIDED'}`);
+          console.error(`  projects: ${resolvedProjects.length}`);
+          resolvedProjects.forEach((p, i) => {
+            console.error(`  project[${i}]: ${p.projectName} (${p.type}) - ${p.sourceFiles?.length || 0} files`);
+          });
+
+          const basePath = `${input.outputPath}/${input.architectureName}`;
+          const generatedFiles: Array<{ path: string; content: string }> = [];
+
+          // Analyze each project
+          interface ProjectAnalysis {
+            projectName: string;
+            type: string;
+            description: string;
+            detectedStack: string;
+            technologies: string[];
+            components: Array<{ name: string; type: string; path: string; description: string }>;
+          }
+
+          const projectAnalyses: ProjectAnalysis[] = [];
+
+          for (const project of resolvedProjects) {
+            let detectedStack = 'Unknown';
+            let technologies: string[] = [];
+            let components: Array<{ name: string; type: string; path: string; description: string }> = [];
+
+            if (project.sourceFiles && project.sourceFiles.length > 0) {
+              const extensions = project.sourceFiles.map(f => f.path.split('.').pop()?.toLowerCase() || '');
+              const hasTS = extensions.includes('ts') || extensions.includes('tsx');
+              const hasJS = extensions.includes('js') || extensions.includes('jsx');
+              const hasPy = extensions.includes('py');
+              const hasJava = extensions.includes('java');
+              const hasCSharp = extensions.includes('cs');
+              const hasGo = extensions.includes('go');
+
+              if (hasPy) {
+                detectedStack = 'Python';
+                technologies.push('Python');
+                if (project.sourceFiles.some(f => f.content.includes('from fastapi') || f.content.includes('FastAPI'))) technologies.push('FastAPI');
+                if (project.sourceFiles.some(f => f.content.includes('from flask') || f.content.includes('import flask'))) technologies.push('Flask');
+                if (project.sourceFiles.some(f => f.content.includes('from django') || f.content.includes('import django'))) technologies.push('Django');
+              } else if (hasTS || hasJS) {
+                detectedStack = hasTS ? 'TypeScript' : 'JavaScript';
+                technologies.push(detectedStack);
+                if (project.sourceFiles.some(f => f.content.includes('@nestjs') || f.content.includes('NestFactory'))) technologies.push('NestJS');
+                if (project.sourceFiles.some(f => f.content.includes('express()') || f.content.includes('from express'))) technologies.push('Express');
+                if (project.sourceFiles.some(f => f.content.includes('from react') || f.content.includes("from 'react'"))) technologies.push('React');
+                if (project.sourceFiles.some(f => f.content.includes('@angular') || f.content.includes('@Component'))) technologies.push('Angular');
+                if (project.sourceFiles.some(f => f.content.includes('from vue') || f.content.includes("from 'vue'"))) technologies.push('Vue');
+                if (project.sourceFiles.some(f => f.content.includes('next/') || f.content.includes('NextPage'))) technologies.push('Next.js');
+              } else if (hasJava) {
+                detectedStack = 'Java';
+                technologies.push('Java');
+                if (project.sourceFiles.some(f => f.content.includes('springframework') || f.content.includes('@SpringBootApplication'))) technologies.push('Spring Boot');
+              } else if (hasCSharp) {
+                detectedStack = '.NET';
+                technologies.push('C#', '.NET');
+              } else if (hasGo) {
+                detectedStack = 'Go';
+                technologies.push('Go/Golang');
+              }
+
+              // Detect components
+              for (const file of project.sourceFiles) {
+                const fileName = file.path.split('/').pop() || file.path;
+                if (file.path.endsWith('.py')) {
+                  const classMatches = file.content.matchAll(/^[ \t]*(?:@\w+.*\n[ \t]*)?class\s+([A-Z][A-Za-z0-9_]*)/gm);
+                  for (const match of classMatches) {
+                    components.push({ name: match[1], type: 'Class', path: file.path, description: `Python class in ${fileName}` });
+                  }
+                }
+                if (file.path.endsWith('.ts') || file.path.endsWith('.js')) {
+                  const classMatches = file.content.matchAll(/^[ \t]*(?:export\s+)?(?:abstract\s+)?class\s+([A-Z][A-Za-z0-9_]*)/gm);
+                  for (const match of classMatches) {
+                    const className = match[1];
+                    let cType = 'Class';
+                    if (className.includes('Service')) cType = 'Service';
+                    else if (className.includes('Controller')) cType = 'Controller';
+                    else if (className.includes('Repository')) cType = 'Repository';
+                    else if (className.includes('UseCase')) cType = 'Use Case';
+                    components.push({ name: className, type: cType, path: file.path, description: `${cType} in ${fileName}` });
+                  }
+                }
+                if (file.path.endsWith('.java')) {
+                  const classMatches = file.content.matchAll(/^[ \t]*(?:public\s+)?(?:abstract\s+)?class\s+([A-Z][A-Za-z0-9_]*)/gm);
+                  for (const match of classMatches) {
+                    components.push({ name: match[1], type: 'Class', path: file.path, description: `Java class in ${fileName}` });
+                  }
+                }
+                if (file.path.endsWith('.cs')) {
+                  const classMatches = file.content.matchAll(/^[ \t]*(?:public\s+)?(?:partial\s+)?(?:abstract\s+)?class\s+([A-Z][A-Za-z0-9_]*)/gm);
+                  for (const match of classMatches) {
+                    components.push({ name: match[1], type: 'Class', path: file.path, description: `.NET class in ${fileName}` });
+                  }
+                }
+              }
+            }
+
+            projectAnalyses.push({
+              projectName: project.projectName,
+              type: project.type,
+              description: project.description || `${project.type} project`,
+              detectedStack,
+              technologies,
+              components,
+            });
+          }
+
+          // Collect global stats
+          const allTechnologies = [...new Set(projectAnalyses.flatMap(p => p.technologies))];
+          const totalComponents = projectAnalyses.reduce((sum, p) => sum + p.components.length, 0);
+          const frontends = projectAnalyses.filter(p => p.type === 'frontend');
+          const backends = projectAnalyses.filter(p => p.type === 'backend' || p.type === 'api-gateway');
+          const persistence = projectAnalyses.filter(p => p.type === 'persistence');
+          const others = projectAnalyses.filter(p => !['frontend', 'backend', 'api-gateway', 'persistence'].includes(p.type));
+
+          // --- Generate files ---
+
+          // 1. Pipeline
+          generatedFiles.push({
+            path: `${basePath}/pipeline/vars-azure-pipeline.yml`,
+            content: `# Azure Pipeline Variables\nvariables:\n  ProjectName: '${input.architectureName}'\n  SiteName: '${input.siteName}'\n  Storage: 'knowledgecentersatrack'\n  AzureSubscription: 'knowledge-center'\n`,
+          });
+
+          generatedFiles.push({
+            path: `${basePath}/pipeline/pipeline.yml`,
+            content: `name: $(Date:yyyyMMdd)$(Rev:.r)\n\ntrigger:\n  branches:\n    include:\n      - main\n      - master\n\nresources:\n  - repo: self\n\nextends:\n  template: deployment.yml\n`,
+          });
+
+          generatedFiles.push({
+            path: `${basePath}/pipeline/deployment.yml`,
+            content: `trigger:\n  branches:\n    include:\n      - main\n      - master\n\npool:\n  vmImage: 'ubuntu-latest'\n\nvariables:\n  - template: vars-azure-pipeline.yml\n\nstages:\n  - stage: Build\n    displayName: 'Build MkDocs Site'\n    jobs:\n      - job: BuildJob\n        steps:\n          - task: UsePythonVersion@0\n            inputs:\n              versionSpec: '3.x'\n          - script: pip install mkdocs mkdocs-material\n            displayName: 'Install MkDocs'\n          - script: mkdocs build\n            displayName: 'Build site'\n          - task: PublishPipelineArtifact@1\n            inputs:\n              targetPath: '$(System.DefaultWorkingDirectory)/site'\n              artifact: 'documentation'\n  - stage: Deploy\n    dependsOn: Build\n    condition: succeeded()\n    jobs:\n      - deployment: DeployJob\n        environment: 'knowledge-center'\n        strategy:\n          runOnce:\n            deploy:\n              steps:\n                - task: DownloadPipelineArtifact@2\n                  inputs:\n                    artifactName: 'documentation'\n                    path: '$(Pipeline.Workspace)/site'\n                - task: AzureCLI@2\n                  inputs:\n                    azureSubscription: '$(AzureSubscription)'\n                    scriptType: 'bash'\n                    inlineScript: |\n                      az storage blob upload-batch \\\\\n                        --account-name $(Storage) \\\\\n                        --destination '\\$web/$(SiteName)' \\\\\n                        --source '$(Pipeline.Workspace)/site' \\\\\n                        --overwrite true\n`,
+          });
+
+          // 2. MkDocs config with nav per project
+          const projectNavItems = projectAnalyses.map(p => {
+            return `    - ${p.projectName}:\n      - Overview: projects/${p.projectName}/overview.md\n      - Components: projects/${p.projectName}/components.md`;
+          }).join('\n');
+
+          generatedFiles.push({
+            path: `${basePath}/mkdocs.yml`,
+            content: `site_name: ${input.architectureName}\nsite_url: https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/\nsite_description: Architecture documentation for ${input.architectureName}\nsite_author: Satrack\n\ntheme:\n  name: material\n  language: es\n  palette:\n    - scheme: default\n      primary: blue\n      accent: light blue\n      toggle:\n        icon: material/brightness-7\n        name: Switch to dark mode\n    - scheme: slate\n      primary: blue\n      accent: light blue\n      toggle:\n        icon: material/brightness-4\n        name: Switch to light mode\n  features:\n    - navigation.tabs\n    - navigation.sections\n    - navigation.expand\n    - search.highlight\n    - content.code.copy\n\nmarkdown_extensions:\n  - pymdownx.highlight\n  - pymdownx.superfences\n  - admonition\n  - tables\n  - toc:\n      permalink: true\n\nnav:\n  - Home: index.md\n  - Architecture:\n    - Overview: architecture/overview.md\n    - System Diagram: architecture/system-diagram.md\n    - Integration Map: architecture/integration-map.md\n  - Projects:\n${projectNavItems}\n  - Quality:\n    - Analysis: quality/analysis.md\n`,
+          });
+
+          // 3. Index page
+          const projectsTable = projectAnalyses.map(p =>
+            `| ${p.projectName} | ${p.type} | ${p.detectedStack} | ${p.components.length} | ${p.description} |`
+          ).join('\n');
+
+          generatedFiles.push({
+            path: `${basePath}/docs/index.md`,
+            content: `# ${input.architectureName}\n\nDocumentación de arquitectura unificada que integra **${resolvedProjects.length} proyectos** que trabajan en conjunto.\n\n## Proyectos que componen la arquitectura\n\n| Proyecto | Tipo | Stack | Componentes | Descripción |\n|----------|------|-------|-------------|-------------|\n${projectsTable}\n\n## Stack Tecnológico\n\n${allTechnologies.length > 0 ? allTechnologies.map(t => `- **${t}**`).join('\n') : '*No detectado - proveer sourceFiles para análisis*'}\n\n## Enlaces rápidos\n\n- [Visión General de Arquitectura](architecture/overview.md)\n- [Diagrama del Sistema](architecture/system-diagram.md)\n- [Mapa de Integraciones](architecture/integration-map.md)\n${projectAnalyses.map(p => `- [${p.projectName}](projects/${p.projectName}/overview.md)`).join('\n')}\n- [Análisis de Calidad](quality/analysis.md)\n\n## Información del Proyecto\n\n| Propiedad | Valor |\n|-----------|-------|\n| Nombre de Arquitectura | ${input.architectureName} |\n| Site Name | ${input.siteName} |\n| Proyectos | ${resolvedProjects.length} |\n| Componentes Totales | ${totalComponents} |\n| Knowledge Center URL | [${input.siteName}](https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/) |\n\n---\n\n*Documentación generada por Satrack MCP Docs Generator*\n`,
+          });
+
+          // 4. Architecture overview
+          const projectsByType: Record<string, ProjectAnalysis[]> = {};
+          for (const p of projectAnalyses) {
+            if (!projectsByType[p.type]) projectsByType[p.type] = [];
+            projectsByType[p.type].push(p);
+          }
+
+          const typeLabels: Record<string, string> = {
+            frontend: 'Frontend / UI',
+            backend: 'Backend / API',
+            'api-gateway': 'API Gateway',
+            persistence: 'Persistencia / Datos',
+            'shared-library': 'Librería Compartida',
+            worker: 'Worker / Procesamiento',
+            messaging: 'Mensajería / Eventos',
+          };
+
+          let archOverviewSections = '';
+          for (const [type, projects] of Object.entries(projectsByType)) {
+            const label = typeLabels[type] || type;
+            archOverviewSections += `### ${label}\n\n`;
+            for (const p of projects) {
+              archOverviewSections += `- **${p.projectName}**: ${p.description} (${p.detectedStack})\n`;
+            }
+            archOverviewSections += '\n';
+          }
+
+          generatedFiles.push({
+            path: `${basePath}/docs/architecture/overview.md`,
+            content: `# Visión General de la Arquitectura\n\n## Introducción\n\nEste documento describe la arquitectura de **${input.architectureName}**, compuesta por ${resolvedProjects.length} proyectos que trabajan en conjunto.\n\n## Tecnologías Utilizadas\n\n${allTechnologies.length > 0 ? allTechnologies.map(t => `- ${t}`).join('\n') : '*Proveer sourceFiles para detección automática*'}\n\n## Composición de la Arquitectura\n\n${archOverviewSections}\n## Decisiones Arquitectónicas Clave\n\n*Documentar aquí las decisiones arquitectónicas importantes (ADRs).*\n`,
+          });
+
+          // 5. System diagram (Mermaid)
+          const typeColors: Record<string, string> = {
+            frontend: '#9C27B0',
+            backend: '#2196F3',
+            'api-gateway': '#FF9800',
+            persistence: '#4CAF50',
+            'shared-library': '#795548',
+            worker: '#607D8B',
+            messaging: '#E91E63',
+          };
+
+          let mermaidNodes = '    User[Usuario]\n';
+          let mermaidLinks = '';
+          const projectIds: Record<string, string> = {};
+
+          projectAnalyses.forEach((p, i) => {
+            const id = `P${i}`;
+            projectIds[p.projectName] = id;
+            const shape = p.type === 'persistence' ? `${id}[("${p.projectName}")]` : `${id}["${p.projectName}"]`;
+            mermaidNodes += `    ${shape}\n`;
+          });
+
+          // Generate relationships based on type
+          for (const fe of frontends) {
+            mermaidLinks += `    User -->|HTTPS| ${projectIds[fe.projectName]}\n`;
+            for (const be of backends) {
+              mermaidLinks += `    ${projectIds[fe.projectName]} -->|API REST| ${projectIds[be.projectName]}\n`;
+            }
+          }
+          if (frontends.length === 0) {
+            for (const be of backends) {
+              mermaidLinks += `    User -->|API| ${projectIds[be.projectName]}\n`;
+            }
+          }
+          for (const be of backends) {
+            for (const db of persistence) {
+              mermaidLinks += `    ${projectIds[be.projectName]} -->|Query/Command| ${projectIds[db.projectName]}\n`;
+            }
+            for (const ot of others) {
+              if (ot.type === 'messaging') {
+                mermaidLinks += `    ${projectIds[be.projectName]} -->|Publish/Subscribe| ${projectIds[ot.projectName]}\n`;
+              } else if (ot.type === 'worker') {
+                mermaidLinks += `    ${projectIds[be.projectName]} -->|Dispatch| ${projectIds[ot.projectName]}\n`;
+              }
+            }
+          }
+
+          let mermaidStyles = '';
+          projectAnalyses.forEach((p, i) => {
+            const color = typeColors[p.type] || '#9E9E9E';
+            mermaidStyles += `    style P${i} fill:${color},stroke:#333,color:#fff\n`;
+          });
+          mermaidStyles += `    style User fill:#FF9800,stroke:#F57C00,color:#fff\n`;
+
+          generatedFiles.push({
+            path: `${basePath}/docs/architecture/system-diagram.md`,
+            content: `# Diagrama del Sistema\n\n## Vista General\n\n\`\`\`mermaid\ngraph TD\n${mermaidNodes}\n${mermaidLinks}\n${mermaidStyles}\`\`\`\n\n## Leyenda\n\n| Color | Tipo |\n|-------|------|\n| Morado | Frontend / UI |\n| Azul | Backend / API |\n| Naranja | API Gateway / Usuario |\n| Verde | Persistencia / Datos |\n| Marrón | Librería Compartida |\n| Gris | Worker / Procesamiento |\n| Rosa | Mensajería / Eventos |\n\n> **Nota**: Las relaciones mostradas representan las integraciones principales detectadas. Revisar y ajustar según las integraciones reales.\n`,
+          });
+
+          // 6. Integration map
+          let integrationRows = '';
+          for (const fe of frontends) {
+            for (const be of backends) {
+              integrationRows += `| ${fe.projectName} | ${be.projectName} | API REST / HTTPS | Frontend consume API del backend |\n`;
+            }
+          }
+          for (const be of backends) {
+            for (const db of persistence) {
+              integrationRows += `| ${be.projectName} | ${db.projectName} | Database Driver | Backend persiste datos |\n`;
+            }
+            for (const ot of others) {
+              if (ot.type === 'messaging') {
+                integrationRows += `| ${be.projectName} | ${ot.projectName} | Message Broker | Comunicación asíncrona |\n`;
+              }
+            }
+          }
+
+          generatedFiles.push({
+            path: `${basePath}/docs/architecture/integration-map.md`,
+            content: `# Mapa de Integraciones\n\n## Integraciones entre Proyectos\n\n| Origen | Destino | Protocolo | Descripción |\n|--------|---------|-----------|-------------|\n${integrationRows || '| *TBD* | *TBD* | *TBD* | *Completar con integraciones reales* |'}\n\n## Detalle de Integraciones\n\n${projectAnalyses.map(p => `### ${p.projectName} (${p.type})\n\n**Stack**: ${p.detectedStack}\n**Tecnologías**: ${p.technologies.length > 0 ? p.technologies.join(', ') : 'No detectadas'}\n**Componentes**: ${p.components.length}\n`).join('\n')}\n\n## Notas\n\n> Revisar y actualizar este mapa con las integraciones reales del sistema. Las integraciones mostradas son inferidas del tipo de proyecto.\n`,
+          });
+
+          // 7. Per-project pages
+          for (const project of projectAnalyses) {
+            const slug = project.projectName;
+
+            generatedFiles.push({
+              path: `${basePath}/docs/projects/${slug}/overview.md`,
+              content: `# ${project.projectName}\n\n## Información General\n\n| Propiedad | Valor |\n|-----------|-------|\n| Tipo | ${project.type} |\n| Stack | ${project.detectedStack} |\n| Tecnologías | ${project.technologies.length > 0 ? project.technologies.join(', ') : 'No detectadas'} |\n| Componentes | ${project.components.length} |\n\n## Descripción\n\n${project.description}\n\n## Rol en la Arquitectura\n\n${project.type === 'frontend' ? 'Este proyecto proporciona la interfaz de usuario del sistema.' : ''}\
+${project.type === 'backend' ? 'Este proyecto implementa la lógica de negocio y expone APIs.' : ''}\
+${project.type === 'api-gateway' ? 'Este proyecto actúa como punto de entrada unificado para las APIs.' : ''}\
+${project.type === 'persistence' ? 'Este proyecto gestiona el almacenamiento y acceso a datos.' : ''}\
+${project.type === 'worker' ? 'Este proyecto ejecuta tareas de procesamiento en segundo plano.' : ''}\
+${project.type === 'messaging' ? 'Este proyecto gestiona la comunicación asíncrona entre servicios.' : ''}\
+${project.type === 'shared-library' ? 'Este proyecto contiene código compartido entre otros proyectos.' : ''}\n\n## Tecnologías Detectadas\n\n${project.technologies.length > 0 ? project.technologies.map(t => `- ${t}`).join('\n') : '*No detectadas*'}\n`,
+            });
+
+            const compTable = project.components.length > 0
+              ? project.components.map(c => `| ${c.name} | ${c.type} | ${c.description} |`).join('\n')
+              : '| *No detectados* | - | Proveer sourceFiles para análisis |';
+
+            generatedFiles.push({
+              path: `${basePath}/docs/projects/${slug}/components.md`,
+              content: `# Componentes - ${project.projectName}\n\n## Lista de Componentes\n\n| Componente | Tipo | Descripción |\n|------------|------|-------------|\n${compTable}\n\n## Detalle de Componentes\n\n${project.components.length > 0 ? project.components.map(c => `### ${c.name}\n\n- **Tipo**: ${c.type}\n- **Archivo**: \`${c.path}\`\n- **Descripción**: ${c.description}\n`).join('\n') : '*Proveer sourceFiles para detección automática de componentes.*'}\n`,
+            });
+          }
+
+          // 8. Quality analysis
+          if (input.generateQualityAnalysis) {
+            generatedFiles.push({
+              path: `${basePath}/docs/quality/analysis.md`,
+              content: `# Análisis de Atributos de Calidad\n\n## Arquitectura: ${input.architectureName}\n\n## Resumen\n\nAnálisis de calidad para una arquitectura compuesta por ${resolvedProjects.length} proyectos.\n\n### Proyectos Evaluados\n\n${projectAnalyses.map(p => `- **${p.projectName}** (${p.type}): ${p.components.length} componentes`).join('\n')}\n\n## Rendimiento (Performance)\n\n*Evaluación pendiente por proyecto.*\n\n## Seguridad (Security)\n\n*Evaluación pendiente por proyecto.*\n\n## Disponibilidad (Availability)\n\n*Evaluación pendiente por proyecto.*\n\n## Mantenibilidad (Maintainability)\n\n*Evaluación pendiente por proyecto.*\n\n## Escalabilidad (Scalability)\n\n*Evaluación pendiente por proyecto.*\n\n## Recomendaciones Generales\n\n1. Evaluar cada proyecto individualmente para atributos de calidad específicos\n2. Analizar las integraciones entre proyectos como puntos críticos\n3. Establecer SLOs a nivel de arquitectura completa\n4. Implementar monitoreo end-to-end entre todos los proyectos\n`,
+            });
+          }
+
+          // Build response
+          let responseText = `# Documentación de Arquitectura - Archivos a Crear\n\n`;
+          responseText += `**Arquitectura**: ${input.architectureName}\n`;
+          responseText += `**Site Name**: ${input.siteName}\n`;
+          responseText += `**Output Path**: ${basePath}\n`;
+          responseText += `**Proyectos**: ${resolvedProjects.length}\n`;
+          responseText += `**Knowledge Center URL**: https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/\n\n`;
+          responseText += `---\n\n`;
+          responseText += `## Proyectos Analizados\n\n`;
+          for (const p of projectAnalyses) {
+            responseText += `- **${p.projectName}** (${p.type}): ${p.detectedStack} - ${p.components.length} componentes\n`;
+          }
+          responseText += `\n---\n\n`;
+          responseText += `## Archivos a crear (${generatedFiles.length})\n\n`;
+
+          for (const file of generatedFiles) {
+            responseText += `### \`${file.path}\`\n\n`;
+            const ext = file.path.split('.').pop() || '';
+            const codeType = ext === 'yml' ? 'yaml' : 'markdown';
+            responseText += `\`\`\`${codeType}\n${file.content}\`\`\`\n\n`;
+          }
+
+          responseText += `---\n\n`;
+          responseText += `## Próximos Pasos\n\n`;
+          responseText += `1. **Crear todos los archivos** en las rutas indicadas\n`;
+          responseText += `2. Navegar a: \`cd ${basePath}\`\n`;
+          responseText += `3. Probar localmente: \`mkdocs serve\`\n`;
+          responseText += `4. Commit y push al repositorio\n`;
+          responseText += `5. Configurar pipeline en Azure DevOps\n`;
+
+          return {
+            content: [
+              {
+                type: 'text',
+                text: responseText,
+              },
+            ],
+          };
+        }
+
         default:
           throw new Error(`Unknown tool: ${toolName}`);
       }
@@ -1294,6 +1816,49 @@ This document analyzes the quality attributes of **${input.projectName}**.
                       skipBuild: { type: 'boolean', description: 'Skip mkdocs build', default: false }
                     },
                     required: ['projectPath']
+                  }
+                },
+                {
+                  name: 'generate_architecture_documentation',
+                  description: 'Generate unified documentation for a shared architecture composed of multiple projects. Use rootPath to auto-discover projects from subfolders, or list them manually in projects array.',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      outputPath: { type: 'string', description: 'Base path where documentation will be created' },
+                      architectureName: { type: 'string', description: 'Name for the shared architecture' },
+                      siteName: { type: 'string', description: 'Site name for Knowledge Center URL' },
+                      rootPath: { type: 'string', description: 'Path to a root folder containing multiple project subfolders. Each subfolder is auto-discovered as a project. Use instead of listing projects manually.' },
+                      projects: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          properties: {
+                            projectName: { type: 'string', description: 'Individual project name' },
+                            type: { type: 'string', description: 'Project type: frontend, backend, api-gateway, persistence, shared-library, worker, messaging' },
+                            workspacePath: { type: 'string', description: 'Path to project source code' },
+                            sourceFiles: {
+                              type: 'array',
+                              items: {
+                                type: 'object',
+                                properties: {
+                                  path: { type: 'string' },
+                                  content: { type: 'string' }
+                                },
+                                required: ['path', 'content']
+                              },
+                              description: 'Source files for remote analysis'
+                            },
+                            componentPaths: { type: 'array', items: { type: 'string' } },
+                            description: { type: 'string', description: 'Brief description of project role' }
+                          },
+                          required: ['projectName', 'type']
+                        },
+                        description: 'Array of projects. Optional if rootPath is provided.'
+                      },
+                      generateQualityAnalysis: { type: 'boolean', default: true },
+                      skipComponentDocumentation: { type: 'boolean', default: false }
+                    },
+                    required: ['outputPath', 'architectureName', 'siteName']
                   }
                 }
               ];

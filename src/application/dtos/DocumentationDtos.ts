@@ -64,6 +64,30 @@ export interface QualityAttributeRatingDto {
 }
 
 /**
+ * DTO for a project entry in a multi-project architecture
+ */
+export interface ProjectEntryDto {
+  projectName: string;
+  type: string; // "frontend" | "backend" | "api-gateway" | "persistence" | "shared-library" | etc.
+  workspacePath?: string;
+  sourceFiles?: Array<{ path: string; content: string }>;
+  componentPaths?: string[];
+  description?: string;
+}
+
+/**
+ * DTO for multi-project architecture documentation input
+ */
+export interface GenerateArchitectureDocumentationInput {
+  outputPath: string;
+  architectureName: string;
+  siteName: string;
+  projects: ProjectEntryDto[];
+  generateQualityAnalysis?: boolean;
+  skipComponentDocumentation?: boolean;
+}
+
+/**
  * DTO for project configuration
  */
 export interface ProjectConfigurationDto {
