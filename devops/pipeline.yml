@@ -5,7 +5,7 @@ variables:
 - name: imageName
   value: $(Build.Repository.Name)
 - name: acrServiceConnection
-  value: '#{acrServiceConnection}
+  value: '#{acrServiceConnection}'
 - name: aksResourceGroup
   value: '#{aksResourceGroup}'
 - name: aksClusterName
