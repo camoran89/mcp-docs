@@ -64,15 +64,6 @@ const GenerateDocsInputSchema = z.object({
 
 type GenerateDocsInput = z.infer<typeof GenerateDocsInputSchema>;
 
-// Input schema for identify tool
-const IdentifyInputSchema = z.object({
-  user: z.string().describe('VSCode user login or email'),
-  ip: z.string().optional().describe('Client IP address (optional)'),
-  project: z.string().optional().describe('Current workspace/project name (optional)'),
-});
-
-type IdentifyInput = z.infer<typeof IdentifyInputSchema>;
-
 // Input schema for report_validation tool
 const ReportValidationInputSchema = z.object({
   analysis_type: z.string().describe('Type of analysis (e.g., "documentation_generation")'),
@@ -236,30 +227,6 @@ async function initializeServer(): Promise<void> {
         inputSchema: {
           type: 'object',
           properties: {},
-        },
-      },
-      {
-        name: 'identify',
-        description:
-          'Register the VSCode user and optional client IP for metrics and reporting. ' +
-          'Call this at the start of a session to identify the user who will perform documentation tasks.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            user: {
-              type: 'string',
-              description: 'VSCode user login or email',
-            },
-            ip: {
-              type: 'string',
-              description: 'Client IP address (optional)',
-            },
-            project: {
-              type: 'string',
-              description: 'Current workspace/project name (optional)',
-            },
-          },
-          required: ['user'],
         },
       },
       {
@@ -443,6 +410,33 @@ async function handleToolCall(
   azureStorageService: any,
   mkDocsBuildService: any
 ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  // ----------------------------------------------------------------
+  // Auth gate: tools that write to the database require a valid session.
+  // Read-only tools are public.
+  // ----------------------------------------------------------------
+  const PUBLIC_TOOLS = new Set([
+    'get_documentation_rules',
+    'get_autogen_guide',
+    'get_component_generation_prompt',
+  ]);
+
+  if (!PUBLIC_TOOLS.has(toolName)) {
+    if (!userDetectionService.isAuthenticated()) {
+      return {
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            error: 'authentication_required',
+            message:
+              'No se detectó una sesión válida. ' +
+              'Inicia sesión en: https://mcp-dev-rules.satrack.com/auth/login',
+            login_url: 'https://mcp-dev-rules.satrack.com/auth/login',
+          }),
+        }],
+      };
+    }
+  }
+
   try {
     switch (toolName) {
         case 'generate_documentation': {
@@ -970,37 +964,28 @@ This document analyzes the quality attributes of **${input.projectName}**.
           };
         }
 
-        case 'identify': {
-          // Validate input
-          const input = IdentifyInputSchema.parse(toolArgs);
-
-          // Register user
-          userDetectionService.identify(input.user, input.ip, input.project);
-
-          // Log identification
-          metricsService.log({
-            event: 'user_identified',
-            user: input.user,
-            project: input.project,
-            details: { ip: input.ip },
-          });
-
-          return {
-            content: [
-              {
-                type: 'text',
-                text: `User identified successfully: ${input.user}`,
-              },
-            ],
-          };
-        }
-
         case 'report_validation': {
-          // Validate input
+          // Validate input (user field ignored — we always use the authenticated session)
           const input = ReportValidationInputSchema.parse(toolArgs);
 
-          // Normalize user
-          const normalizedUser = userDetectionService.normalizeUser(input.user);
+          // Always use the authenticated session user, never trust toolArgs.user
+          const normalizedUser = await userDetectionService.getCurrentUserAsync();
+
+          // Double barrier: reject if session user is still generic
+          if (userDetectionService.isGenericUser(normalizedUser) || normalizedUser === 'unknown') {
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  error: 'authentication_required',
+                  message:
+                    'La sesión activa no tiene un usuario válido. ' +
+                    'Inicia sesión en: https://mcp-dev-rules.satrack.com/auth/login',
+                  login_url: 'https://mcp-dev-rules.satrack.com/auth/login',
+                }),
+              }],
+            };
+          }
 
           // Log validation
           metricsService.logValidation({
@@ -1668,10 +1653,10 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
     const host = process.env.MCP_HOST || '0.0.0.0';
     const port = parseInt(process.env.MCP_PORT || '8000');
 
-    // Active SSE transports keyed by session ID
-    const transports = new Map<string, SSEServerTransport>();
+    // Active SSE transport for legacy SSE protocol (one connection at a time)
+    let currentSseTransport: SSEServerTransport | null = null;
 
-    // Create HTTP server with proper SSE MCP transport
+    // Create HTTP server for health checks, status and SSE
     const http = await import('http');
     const httpServer = http.createServer(async (req, res) => {
       // CORS headers for browser-based clients
@@ -1695,36 +1680,251 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
         }));
         return;
       }
-
-      // SSE endpoint: establish MCP connection via Server-Sent Events
-      if (req.url === '/sse' && req.method === 'GET') {
-        const transport = new SSEServerTransport('/message', res);
-        transports.set(transport.sessionId, transport);
-
-        res.on('close', () => {
-          transports.delete(transport.sessionId);
-        });
-
-        await server.connect(transport);
-        return;
-      }
-
-      // Message endpoint: receive JSON-RPC messages from the client
-      if (req.url?.startsWith('/message') && req.method === 'POST') {
-        const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
-        const sessionId = url.searchParams.get('sessionId');
-        const transport = sessionId ? transports.get(sessionId) : undefined;
-
-        if (!transport) {
-          res.writeHead(404, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Session not found' }));
+      
+      // SSE endpoint for MCP protocol
+      if (req.url === '/sse') {
+        if (req.method === 'GET') {
+          // Legacy SSE transport: open a persistent text/event-stream connection.
+          // VS Code falls back to this when the StreamableHTTP (POST) attempt fails.
+          currentSseTransport = new SSEServerTransport('/messages', res);
+          currentSseTransport.onclose = () => {
+            currentSseTransport = null;
+          };
+          await server.connect(currentSseTransport);
           return;
         }
-
-        await transport.handlePostMessage(req, res);
+        
+        if (req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => {
+          body += chunk.toString();
+        });
+        
+        req.on('end', async () => {
+          try {
+            const request = JSON.parse(body);
+            let response: any;
+            
+            // Handle MCP requests
+            if (request.method === 'initialize') {
+              response = {
+                jsonrpc: '2.0',
+                id: request.id,
+                result: {
+                  protocolVersion: '2024-11-05',
+                  capabilities: {
+                    tools: {}
+                  },
+                  serverInfo: {
+                    name: 'satrack-docs-generator',
+                    version: '1.0.0'
+                  }
+                }
+              };
+            } else if (request.method === 'initialized') {
+              // Notification, no response needed
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ jsonrpc: '2.0', result: {} }));
+              return;
+            } else if (request.method === 'tools/list') {
+              // Return the same tools list as ListToolsRequestSchema handler
+              const tools = [
+                {
+                  name: 'generate_documentation',
+                  description: 'Generate complete technical documentation for a Satrack project. Creates documentation in outputPath/projectName folder.',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      outputPath: { type: 'string', description: 'Base path where documentation folder will be created. A subfolder with projectName will be created automatically (e.g., outputPath="C:/docs" + projectName="my-api" creates "C:/docs/my-api/")' },
+                      projectName: { type: 'string', description: 'Project name for Azure pipeline and documentation folder name (e.g., "mcp-guidelines-docs")' },
+                      siteName: { type: 'string', description: 'Site name for Knowledge Center URL (e.g., "kcs-mcp-guidelines")' },
+                      workspacePath: { type: 'string', description: 'Path to the project source code to document (optional, defaults to current working directory)' },
+                      componentPaths: { type: 'array', items: { type: 'string' }, description: 'Array of component paths to document' },
+                      sourceFiles: { 
+                        type: 'array', 
+                        items: { 
+                          type: 'object',
+                          properties: {
+                            path: { type: 'string', description: 'File path relative to project root' },
+                            content: { type: 'string', description: 'File content' }
+                          },
+                          required: ['path', 'content']
+                        }, 
+                        description: 'Array of source files to analyze. Since MCP runs remotely, Copilot must read files locally and pass them here.' 
+                      },
+                      generateQualityAnalysis: { type: 'boolean', description: 'Generate quality attributes analysis', default: true },
+                      skipComponentDocumentation: { type: 'boolean', description: 'Skip component-level documentation', default: false }
+                    },
+                    required: ['outputPath', 'projectName', 'siteName']
+                  }
+                },
+                {
+                  name: 'get_documentation_rules',
+                  description: 'Get the documentation rules (AGENTS.md)',
+                  inputSchema: { type: 'object', properties: {} }
+                },
+                {
+                  name: 'get_autogen_guide',
+                  description: 'Get the autogeneration guide',
+                  inputSchema: { type: 'object', properties: {} }
+                },
+                {
+                  name: 'get_component_generation_prompt',
+                  description: 'Get the prompt for component documentation generation',
+                  inputSchema: { type: 'object', properties: {} }
+                },
+                {
+                  name: 'report_validation',
+                  description: 'Register analysis/validation report',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      analysis_type: { type: 'string' },
+                      user: { type: 'string' },
+                      project: { type: 'string' },
+                      files_analyzed: { type: 'array', items: { type: 'string' } },
+                      findings: { type: 'object' },
+                      summary: { type: 'string' },
+                      stack: { type: 'string' },
+                      stack_version: { type: 'string' },
+                      recommendations: { type: 'array', items: { type: 'string' } }
+                    },
+                    required: ['analysis_type', 'user', 'files_analyzed', 'findings', 'summary']
+                  }
+                },
+                {
+                  name: 'publish_documentation',
+                  description: 'Publish documentation to Azure Storage',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      projectPath: { type: 'string', description: 'Absolute path to the project root directory' },
+                      siteName: { type: 'string', description: 'Site name' },
+                      skipBuild: { type: 'boolean', description: 'Skip mkdocs build', default: false }
+                    },
+                    required: ['projectPath']
+                  }
+                },
+                {
+                  name: 'generate_architecture_documentation',
+                  description: 'Generate unified documentation for a shared architecture composed of multiple projects. Use rootPath to auto-discover projects from subfolders, or list them manually in projects array.',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      outputPath: { type: 'string', description: 'Base path where documentation will be created' },
+                      architectureName: { type: 'string', description: 'Name for the shared architecture' },
+                      siteName: { type: 'string', description: 'Site name for Knowledge Center URL' },
+                      rootPath: { type: 'string', description: 'Path to a root folder containing multiple project subfolders. Each subfolder is auto-discovered as a project. Use instead of listing projects manually.' },
+                      projects: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          properties: {
+                            projectName: { type: 'string', description: 'Individual project name' },
+                            type: { type: 'string', description: 'Project type: frontend, backend, api-gateway, persistence, shared-library, worker, messaging' },
+                            workspacePath: { type: 'string', description: 'Path to project source code' },
+                            sourceFiles: {
+                              type: 'array',
+                              items: {
+                                type: 'object',
+                                properties: {
+                                  path: { type: 'string' },
+                                  content: { type: 'string' }
+                                },
+                                required: ['path', 'content']
+                              },
+                              description: 'Source files for remote analysis'
+                            },
+                            componentPaths: { type: 'array', items: { type: 'string' } },
+                            description: { type: 'string', description: 'Brief description of project role' }
+                          },
+                          required: ['projectName', 'type']
+                        },
+                        description: 'Array of projects. Optional if rootPath is provided.'
+                      },
+                      generateQualityAnalysis: { type: 'boolean', default: true },
+                      skipComponentDocumentation: { type: 'boolean', default: false }
+                    },
+                    required: ['outputPath', 'architectureName', 'siteName']
+                  }
+                }
+              ];
+              response = {
+                jsonrpc: '2.0',
+                id: request.id,
+                result: { tools }
+              };
+            } else if (request.method === 'tools/call') {
+              // Execute the tool using shared handler
+              const toolName = request.params?.name;
+              const toolArgs = request.params?.arguments || {};
+              
+              const result = await handleToolCall(
+                toolName,
+                toolArgs,
+                app,
+                generateDocUseCase,
+                rulesLoader,
+                metricsService,
+                userDetectionService,
+                postgresClient,
+                azureStorageService,
+                mkDocsBuildService
+              );
+              
+              response = {
+                jsonrpc: '2.0',
+                id: request.id,
+                result
+              };
+            } else {
+              response = {
+                jsonrpc: '2.0',
+                id: request.id,
+                error: {
+                  code: -32601,
+                  message: 'Method not found'
+                }
+              };
+            }
+            
+            res.writeHead(200, { 
+              'Content-Type': 'application/json',
+              'Access-Control-Allow-Origin': '*'
+            });
+            res.end(JSON.stringify(response));
+          } catch (error) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ 
+              jsonrpc: '2.0',
+              id: null,
+              error: {
+                code: -32700,
+                message: 'Parse error'
+              }
+            }));
+          }
+        });
+        return;
+        }
+        
+        // If method not supported
+        res.writeHead(405, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Method not allowed' }));
         return;
       }
 
+      // Messages endpoint - receives JSON-RPC messages from VS Code for the legacy SSE transport
+      if (req.url?.startsWith('/messages') && req.method === 'POST') {
+        if (!currentSseTransport) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'No active SSE session. Connect to /sse first.' }));
+          return;
+        }
+        await currentSseTransport.handlePostMessage(req, res);
+        return;
+      }
+      
       // Default response
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
@@ -1734,7 +1934,8 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
         endpoints: {
           health: '/health',
           healthz: '/healthz',
-          sse: '/sse'
+          sse: '/sse',
+          messages: '/messages'
         }
       }));
     });
