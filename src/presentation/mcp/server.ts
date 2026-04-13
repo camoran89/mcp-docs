@@ -1,10 +1,11 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 
 // Required for NestJS decorators
 import 'reflect-metadata';
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -62,15 +63,6 @@ const GenerateDocsInputSchema = z.object({
 });
 
 type GenerateDocsInput = z.infer<typeof GenerateDocsInputSchema>;
-
-// Input schema for identify tool
-const IdentifyInputSchema = z.object({
-  user: z.string().describe('VSCode user login or email'),
-  ip: z.string().optional().describe('Client IP address (optional)'),
-  project: z.string().optional().describe('Current workspace/project name (optional)'),
-});
-
-type IdentifyInput = z.infer<typeof IdentifyInputSchema>;
 
 // Input schema for report_validation tool
 const ReportValidationInputSchema = z.object({
@@ -235,30 +227,6 @@ async function initializeServer(): Promise<void> {
         inputSchema: {
           type: 'object',
           properties: {},
-        },
-      },
-      {
-        name: 'identify',
-        description:
-          'Register the VSCode user and optional client IP for metrics and reporting. ' +
-          'Call this at the start of a session to identify the user who will perform documentation tasks.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            user: {
-              type: 'string',
-              description: 'VSCode user login or email',
-            },
-            ip: {
-              type: 'string',
-              description: 'Client IP address (optional)',
-            },
-            project: {
-              type: 'string',
-              description: 'Current workspace/project name (optional)',
-            },
-          },
-          required: ['user'],
         },
       },
       {
@@ -444,10 +412,9 @@ async function handleToolCall(
 ): Promise<{ content: Array<{ type: string; text: string }> }> {
   // ----------------------------------------------------------------
   // Auth gate: tools that write to the database require a valid session.
-  // 'identify' and read-only tools are public.
+  // Read-only tools are public.
   // ----------------------------------------------------------------
   const PUBLIC_TOOLS = new Set([
-    'identify',
     'get_documentation_rules',
     'get_autogen_guide',
     'get_component_generation_prompt',
@@ -461,10 +428,9 @@ async function handleToolCall(
           text: JSON.stringify({
             error: 'authentication_required',
             message:
-              'No se detectó un usuario válido en la sesión. ' +
-              'Antes de continuar, llama a la herramienta "identify" con tu usuario: ' +
-              'identify({ user: "tu.nombre@satrack.com" })',
-            hint: 'Obtén tu usuario con: git config --global user.email',
+              'No se detectó una sesión válida. ' +
+              'Inicia sesión en: https://mcp-dev-rules.satrack.com/auth/login',
+            login_url: 'https://mcp-dev-rules.satrack.com/auth/login',
           }),
         }],
       };
@@ -998,37 +964,12 @@ This document analyzes the quality attributes of **${input.projectName}**.
           };
         }
 
-        case 'identify': {
-          // Validate input
-          const input = IdentifyInputSchema.parse(toolArgs);
-
-          // Register user
-          userDetectionService.identify(input.user, input.ip, input.project);
-
-          // Log identification
-          metricsService.log({
-            event: 'user_identified',
-            user: input.user,
-            project: input.project,
-            details: { ip: input.ip },
-          });
-
-          return {
-            content: [
-              {
-                type: 'text',
-                text: `User identified successfully: ${input.user}`,
-              },
-            ],
-          };
-        }
-
         case 'report_validation': {
           // Validate input (user field ignored — we always use the authenticated session)
           const input = ReportValidationInputSchema.parse(toolArgs);
 
           // Always use the authenticated session user, never trust toolArgs.user
-          const normalizedUser = userDetectionService.getCurrentUser();
+          const normalizedUser = await userDetectionService.getCurrentUserAsync();
 
           // Double barrier: reject if session user is still generic
           if (userDetectionService.isGenericUser(normalizedUser) || normalizedUser === 'unknown') {
@@ -1039,7 +980,8 @@ This document analyzes the quality attributes of **${input.projectName}**.
                   error: 'authentication_required',
                   message:
                     'La sesión activa no tiene un usuario válido. ' +
-                    'Llama primero a identify({ user: "tu.nombre@satrack.com" })',
+                    'Inicia sesión en: https://mcp-dev-rules.satrack.com/auth/login',
+                  login_url: 'https://mcp-dev-rules.satrack.com/auth/login',
                 }),
               }],
             };
@@ -1710,6 +1652,9 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene código compartido
   if (isContainerMode) {
     const host = process.env.MCP_HOST || '0.0.0.0';
     const port = parseInt(process.env.MCP_PORT || '8000');
+
+    // Active SSE transport for legacy SSE protocol (one connection at a time)
+    let currentSseTransport: SSEServerTransport | null = null;
     
     // Create HTTP server for health checks, status and SSE
     const http = await import('http');
@@ -1728,13 +1673,13 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene código compartido
       // SSE endpoint for MCP protocol
       if (req.url === '/sse') {
         if (req.method === 'GET') {
-          // Return info about the SSE endpoint
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
-            message: 'MCP Server SSE endpoint',
-            usage: 'Send POST requests with JSON-RPC 2.0 format',
-            methods: ['initialize', 'initialized', 'tools/list', 'tools/call']
-          }));
+          // Legacy SSE transport: open a persistent text/event-stream connection.
+          // VS Code falls back to this when the StreamableHTTP (POST) attempt fails.
+          currentSseTransport = new SSEServerTransport('/messages', res);
+          currentSseTransport.onclose = () => {
+            currentSseTransport = null;
+          };
+          await server.connect(currentSseTransport);
           return;
         }
         
@@ -1816,19 +1761,6 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene código compartido
                   name: 'get_component_generation_prompt',
                   description: 'Get the prompt for component documentation generation',
                   inputSchema: { type: 'object', properties: {} }
-                },
-                {
-                  name: 'identify',
-                  description: 'Register VSCode user for metrics',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      user: { type: 'string', description: 'VSCode user login or email' },
-                      ip: { type: 'string', description: 'Client IP address' },
-                      project: { type: 'string', description: 'Current workspace/project name' }
-                    },
-                    required: ['user']
-                  }
                 },
                 {
                   name: 'report_validation',
@@ -1970,6 +1902,17 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene código compartido
         res.end(JSON.stringify({ error: 'Method not allowed' }));
         return;
       }
+
+      // Messages endpoint - receives JSON-RPC messages from VS Code for the legacy SSE transport
+      if (req.url?.startsWith('/messages') && req.method === 'POST') {
+        if (!currentSseTransport) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'No active SSE session. Connect to /sse first.' }));
+          return;
+        }
+        await currentSseTransport.handlePostMessage(req, res);
+        return;
+      }
       
       // Default response
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1980,7 +1923,8 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene código compartido
         endpoints: {
           health: '/health',
           healthz: '/healthz',
-          sse: '/sse'
+          sse: '/sse',
+          messages: '/messages'
         }
       }));
     });

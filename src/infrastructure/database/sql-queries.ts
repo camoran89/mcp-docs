@@ -7,6 +7,30 @@ export const CREATE_UUID_EXTENSION = `
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 `;
 
+export const CREATE_SESSIONS_TABLE = `
+CREATE TABLE IF NOT EXISTS mcp_sessions (
+    email VARCHAR(255) PRIMARY KEY,
+    display_name VARCHAR(255) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+`;
+
+export const UPSERT_SESSION = `
+INSERT INTO mcp_sessions (email, display_name, updated_at)
+VALUES ($1, $2, NOW())
+ON CONFLICT (email) DO UPDATE
+    SET display_name = EXCLUDED.display_name,
+        updated_at = NOW()
+`;
+
+export const GET_LATEST_SESSION = `
+SELECT email FROM mcp_sessions
+WHERE updated_at >= NOW() - INTERVAL '30 days'
+ORDER BY updated_at DESC
+LIMIT 1
+`;
+
 export const CREATE_VALIDATION_REPORTS_TABLE = `
 CREATE TABLE IF NOT EXISTS validation_reports (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

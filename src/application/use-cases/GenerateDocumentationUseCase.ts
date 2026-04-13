@@ -48,7 +48,7 @@ export class GenerateDocumentationUseCase {
     const startTime = Date.now();
 
     // Get current user for metrics and reporting
-    const currentUser = this.userDetectionService.getCurrentUser();
+    const currentUser = await this.userDetectionService.getCurrentUserAsync();
 
     try {
       // Log documentation generation start

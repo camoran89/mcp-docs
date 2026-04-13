@@ -133,6 +133,7 @@ export class PostgresClient {
         { name: 'mcp_name index', query: queries.CREATE_INDEX_MCP_NAME },
         { name: 'report stack index', query: queries.CREATE_INDEX_REPORT_STACK },
         { name: 'analysis type index', query: queries.CREATE_INDEX_ANALYSIS_TYPE },
+        { name: 'mcp_sessions table', query: queries.CREATE_SESSIONS_TABLE },
       ];
 
       for (const step of schemaSteps) {
@@ -153,6 +154,42 @@ export class PostgresClient {
       if (client) {
         client.release();
       }
+    }
+  }
+
+  /**
+   * Persist authenticated user session to PostgreSQL.
+   * Called after a successful Azure AD login.
+   */
+  async storeSession(email: string, displayName: string): Promise<void> {
+    if (!this.enabled || !this.pool || !this.connected) return;
+    let client: PoolClient | null = null;
+    try {
+      client = await this.pool.connect();
+      await client.query(queries.UPSERT_SESSION, [email, displayName]);
+    } catch (error) {
+      console.warn('⚠️  PostgreSQL storeSession failed:', error);
+    } finally {
+      if (client) client.release();
+    }
+  }
+
+  /**
+   * Return email of most recently authenticated user (within 30 days).
+   * Used as fallback when in-memory / tmpfile session is lost after pod restart.
+   */
+  async getLatestSession(): Promise<string | null> {
+    if (!this.enabled || !this.pool || !this.connected) return null;
+    let client: PoolClient | null = null;
+    try {
+      client = await this.pool.connect();
+      const result = await client.query(queries.GET_LATEST_SESSION);
+      return result.rows.length > 0 ? (result.rows[0].email as string) : null;
+    } catch (error) {
+      console.warn('⚠️  PostgreSQL getLatestSession failed:', error);
+      return null;
+    } finally {
+      if (client) client.release();
     }
   }
 
