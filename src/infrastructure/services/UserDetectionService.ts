@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { GENERIC_USERS } from '../constants/generic-users.js';
+import { PostgresClient } from '../database/PostgresClient.js';
 
 /**
  * Service for detecting current user from various sources
@@ -7,6 +8,8 @@ import { GENERIC_USERS } from '../constants/generic-users.js';
  */
 @Injectable()
 export class UserDetectionService {
+
+  constructor(private readonly db: PostgresClient) {}
 
   /**
    * Register user identity explicitly.
@@ -17,17 +20,37 @@ export class UserDetectionService {
   }
 
   /**
-   * Get current user exclusively from the Azure AD shared session file.
-   * Written by any Python MCP after a successful /auth/callback.
+   * Get current user from Azure AD shared session file, falling back to
+   * PostgreSQL when the tmpfile is lost (e.g. after pod restart).
    *
    * Session file: %TEMP%/mcp_satrack_session.json
-   * Format: { "email@satrack.com": { email, name, ts } }
-   * TTL: 12 hours (same as Python MCPs).
+   * TTL: 12 hours for tmpfile; 30 days for PostgreSQL fallback.
    */
   getCurrentUser(): string {
     const user = this._readSharedSession();
     if (user && !GENERIC_USERS.has(user)) {
       return user;
+    }
+    return 'unknown';
+  }
+
+  /**
+   * Async variant that falls back to PostgreSQL when tmpfile session is missing.
+   * Use this in auth-gated operations.
+   */
+  async getCurrentUserAsync(): Promise<string> {
+    const user = this._readSharedSession();
+    if (user && !GENERIC_USERS.has(user)) {
+      return user;
+    }
+    // Fallback: PostgreSQL
+    try {
+      const pgUser = await this.db.getLatestSession();
+      if (pgUser && !GENERIC_USERS.has(this.normalizeUser(pgUser))) {
+        return this.normalizeUser(pgUser);
+      }
+    } catch {
+      // ignore
     }
     return 'unknown';
   }
