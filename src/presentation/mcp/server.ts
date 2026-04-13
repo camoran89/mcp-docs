@@ -1,10 +1,11 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 
 // Required for NestJS decorators
 import 'reflect-metadata';
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -896,24 +897,24 @@ This document analyzes the quality attributes of **${input.projectName}**.
           });
 
           // Format response with file creation instructions
-          let responseText = `# 📚 Documentation Generation - Files to Create\n\n`;
+          let responseText = `# ðŸ“š Documentation Generation - Files to Create\n\n`;
           responseText += `**Project**: ${input.projectName}\n`;
           responseText += `**Site Name**: ${input.siteName}\n`;
           responseText += `**Output Path**: ${basePath}\n`;
           responseText += `**Knowledge Center URL**: https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/\n\n`;
           responseText += `---\n\n`;
-          responseText += `## ⚠️ IMPORTANT: Create these files locally\n\n`;
+          responseText += `## âš ï¸ IMPORTANT: Create these files locally\n\n`;
           responseText += `The MCP server runs remotely and cannot create files on your machine.\n`;
           responseText += `**You must create the following ${generatedFiles.length} files:**\n\n`;
 
           // List all files with their content
           for (const file of generatedFiles) {
-            responseText += `### 📄 \`${file.path}\`\n\n`;
+            responseText += `### ðŸ“„ \`${file.path}\`\n\n`;
             responseText += `\`\`\`yaml\n${file.content}\`\`\`\n\n`;
           }
 
           responseText += `---\n\n`;
-          responseText += `## 📋 Next Steps\n\n`;
+          responseText += `## ðŸ“‹ Next Steps\n\n`;
           responseText += `1. **Create all files above** in the specified paths\n`;
           responseText += `2. Navigate to: \`cd ${basePath}\`\n`;
           responseText += `3. Test locally: \`mkdocs serve\`\n`;
@@ -1051,18 +1052,18 @@ This document analyzes the quality attributes of **${input.projectName}**.
           }
 
           let responseText = `# Report Validation Results\n\n`;
-          responseText += `**Status**: ✅ Logged\n\n`;
+          responseText += `**Status**: âœ… Logged\n\n`;
           responseText += `**User**: ${normalizedUser}\n\n`;
           responseText += `**Analysis Type**: ${input.analysis_type}\n\n`;
           responseText += `**Files Analyzed**: ${input.files_analyzed.length}\n\n`;
 
           if (reportId) {
             responseText += `**Report ID**: ${reportId}\n\n`;
-            responseText += `✅ Report persisted to database successfully.\n`;
+            responseText += `âœ… Report persisted to database successfully.\n`;
           } else if (dbError) {
-            responseText += `⚠️ Database persistence failed: ${dbError}\n`;
+            responseText += `âš ï¸ Database persistence failed: ${dbError}\n`;
           } else {
-            responseText += `ℹ️ Database persistence not enabled (POSTGRES_DSN not configured).\n`;
+            responseText += `â„¹ï¸ Database persistence not enabled (POSTGRES_DSN not configured).\n`;
             responseText += `   - In Kubernetes: verify Secret \`mcp-postgres-credentials\` exists\n`;
             responseText += `   - For local dev: set POSTGRES_DSN environment variable\n`;
           }
@@ -1085,7 +1086,7 @@ This document analyzes the quality attributes of **${input.projectName}**.
 
           // Check if Azure Storage is enabled
           if (!(await azureStorageService.isEnabled())) {
-            responseText += `❌ **Cannot publish**: Azure Storage is not configured.\n\n`;
+            responseText += `âŒ **Cannot publish**: Azure Storage is not configured.\n\n`;
             responseText += `**Required (one of):**\n`;
             responseText += `1. Azure CLI authenticated (\`az login\`) - Preferred for Azure DevOps\n`;
             responseText += `2. AZURE_STORAGE_CONNECTION_STRING configured - For Kubernetes/local\n\n`;
@@ -1124,7 +1125,7 @@ This document analyzes the quality attributes of **${input.projectName}**.
             }
 
             if (!siteName) {
-              responseText += `❌ **Cannot publish**: SiteName is required.\n\n`;
+              responseText += `âŒ **Cannot publish**: SiteName is required.\n\n`;
               responseText += `**Options:**\n`;
               responseText += `1. Provide siteName parameter: \`publish_documentation({ projectPath: "...", siteName: "kcs-my-project" })\`\n`;
               responseText += `2. Configure \`SiteName\` in \`pipeline/vars-azure-pipeline.yml\`\n\n`;
@@ -1147,12 +1148,12 @@ This document analyzes the quality attributes of **${input.projectName}**.
           // Build the site if needed
           let siteFolder = `${input.projectPath}/site`;
           if (!input.skipBuild) {
-            responseText += `🔨 **Building MkDocs site...**\n`;
+            responseText += `ðŸ”¨ **Building MkDocs site...**\n`;
             
             const buildResult = await mkDocsBuildService.buildSite(input.projectPath);
             
             if (!buildResult.success) {
-              responseText += `\n❌ **Build failed**: ${buildResult.error}\n\n`;
+              responseText += `\nâŒ **Build failed**: ${buildResult.error}\n\n`;
               if (buildResult.output) {
                 responseText += `**Output:**\n\`\`\`\n${buildResult.output}\n\`\`\`\n`;
               }
@@ -1168,25 +1169,25 @@ This document analyzes the quality attributes of **${input.projectName}**.
             }
 
             siteFolder = buildResult.siteFolder;
-            responseText += `✅ **Build successful**\n\n`;
+            responseText += `âœ… **Build successful**\n\n`;
           } else {
-            responseText += `⏭️ **Skipping build** (using existing site/ folder)\n\n`;
+            responseText += `â­ï¸ **Skipping build** (using existing site/ folder)\n\n`;
           }
 
           // Upload to Azure Storage
-          responseText += `☁️ **Uploading to Azure Storage...**\n\n`;
+          responseText += `â˜ï¸ **Uploading to Azure Storage...**\n\n`;
           
           const publishResult = await azureStorageService.publishSite(siteFolder, siteName);
 
           if (publishResult.success) {
-            responseText += `✅ **Documentation published successfully!**\n\n`;
-            responseText += `📊 **Files uploaded**: ${publishResult.filesUploaded}\n`;
-            responseText += `� **Method**: ${publishResult.method === 'cli' ? 'Azure CLI' : 'Azure Storage SDK'}\n`;
-            responseText += `�📍 **URL**: ${publishResult.url}\n\n`;
+            responseText += `âœ… **Documentation published successfully!**\n\n`;
+            responseText += `ðŸ“Š **Files uploaded**: ${publishResult.filesUploaded}\n`;
+            responseText += `ï¿½ **Method**: ${publishResult.method === 'cli' ? 'Azure CLI' : 'Azure Storage SDK'}\n`;
+            responseText += `ï¿½ðŸ“ **URL**: ${publishResult.url}\n\n`;
             responseText += `**Note:** It may take a few minutes for changes to appear.\n`;
           } else {
-            responseText += `⚠️ **Publication completed with errors**\n\n`;
-            responseText += `📊 **Files uploaded**: ${publishResult.filesUploaded}\n\n`;
+            responseText += `âš ï¸ **Publication completed with errors**\n\n`;
+            responseText += `ðŸ“Š **Files uploaded**: ${publishResult.filesUploaded}\n\n`;
             
             if (publishResult.errors.length > 0) {
               responseText += `**Errors:**\n`;
@@ -1200,7 +1201,7 @@ This document analyzes the quality attributes of **${input.projectName}**.
             }
             
             if (publishResult.filesUploaded > 0) {
-              responseText += `\n📍 **Partial URL**: ${publishResult.url}\n`;
+              responseText += `\nðŸ“ **Partial URL**: ${publishResult.url}\n`;
             }
           }
 
@@ -1433,7 +1434,7 @@ This document analyzes the quality attributes of **${input.projectName}**.
 
           generatedFiles.push({
             path: `${basePath}/docs/index.md`,
-            content: `# ${input.architectureName}\n\nDocumentación de arquitectura unificada que integra **${resolvedProjects.length} proyectos** que trabajan en conjunto.\n\n## Proyectos que componen la arquitectura\n\n| Proyecto | Tipo | Stack | Componentes | Descripción |\n|----------|------|-------|-------------|-------------|\n${projectsTable}\n\n## Stack Tecnológico\n\n${allTechnologies.length > 0 ? allTechnologies.map(t => `- **${t}**`).join('\n') : '*No detectado - proveer sourceFiles para análisis*'}\n\n## Enlaces rápidos\n\n- [Visión General de Arquitectura](architecture/overview.md)\n- [Diagrama del Sistema](architecture/system-diagram.md)\n- [Mapa de Integraciones](architecture/integration-map.md)\n${projectAnalyses.map(p => `- [${p.projectName}](projects/${p.projectName}/overview.md)`).join('\n')}\n- [Análisis de Calidad](quality/analysis.md)\n\n## Información del Proyecto\n\n| Propiedad | Valor |\n|-----------|-------|\n| Nombre de Arquitectura | ${input.architectureName} |\n| Site Name | ${input.siteName} |\n| Proyectos | ${resolvedProjects.length} |\n| Componentes Totales | ${totalComponents} |\n| Knowledge Center URL | [${input.siteName}](https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/) |\n\n---\n\n*Documentación generada por Satrack MCP Docs Generator*\n`,
+            content: `# ${input.architectureName}\n\nDocumentaciÃ³n de arquitectura unificada que integra **${resolvedProjects.length} proyectos** que trabajan en conjunto.\n\n## Proyectos que componen la arquitectura\n\n| Proyecto | Tipo | Stack | Componentes | DescripciÃ³n |\n|----------|------|-------|-------------|-------------|\n${projectsTable}\n\n## Stack TecnolÃ³gico\n\n${allTechnologies.length > 0 ? allTechnologies.map(t => `- **${t}**`).join('\n') : '*No detectado - proveer sourceFiles para anÃ¡lisis*'}\n\n## Enlaces rÃ¡pidos\n\n- [VisiÃ³n General de Arquitectura](architecture/overview.md)\n- [Diagrama del Sistema](architecture/system-diagram.md)\n- [Mapa de Integraciones](architecture/integration-map.md)\n${projectAnalyses.map(p => `- [${p.projectName}](projects/${p.projectName}/overview.md)`).join('\n')}\n- [AnÃ¡lisis de Calidad](quality/analysis.md)\n\n## InformaciÃ³n del Proyecto\n\n| Propiedad | Valor |\n|-----------|-------|\n| Nombre de Arquitectura | ${input.architectureName} |\n| Site Name | ${input.siteName} |\n| Proyectos | ${resolvedProjects.length} |\n| Componentes Totales | ${totalComponents} |\n| Knowledge Center URL | [${input.siteName}](https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/) |\n\n---\n\n*DocumentaciÃ³n generada por Satrack MCP Docs Generator*\n`,
           });
 
           // 4. Architecture overview
@@ -1448,9 +1449,9 @@ This document analyzes the quality attributes of **${input.projectName}**.
             backend: 'Backend / API',
             'api-gateway': 'API Gateway',
             persistence: 'Persistencia / Datos',
-            'shared-library': 'Librería Compartida',
+            'shared-library': 'LibrerÃ­a Compartida',
             worker: 'Worker / Procesamiento',
-            messaging: 'Mensajería / Eventos',
+            messaging: 'MensajerÃ­a / Eventos',
           };
 
           let archOverviewSections = '';
@@ -1465,7 +1466,7 @@ This document analyzes the quality attributes of **${input.projectName}**.
 
           generatedFiles.push({
             path: `${basePath}/docs/architecture/overview.md`,
-            content: `# Visión General de la Arquitectura\n\n## Introducción\n\nEste documento describe la arquitectura de **${input.architectureName}**, compuesta por ${resolvedProjects.length} proyectos que trabajan en conjunto.\n\n## Tecnologías Utilizadas\n\n${allTechnologies.length > 0 ? allTechnologies.map(t => `- ${t}`).join('\n') : '*Proveer sourceFiles para detección automática*'}\n\n## Composición de la Arquitectura\n\n${archOverviewSections}\n## Decisiones Arquitectónicas Clave\n\n*Documentar aquí las decisiones arquitectónicas importantes (ADRs).*\n`,
+            content: `# VisiÃ³n General de la Arquitectura\n\n## IntroducciÃ³n\n\nEste documento describe la arquitectura de **${input.architectureName}**, compuesta por ${resolvedProjects.length} proyectos que trabajan en conjunto.\n\n## TecnologÃ­as Utilizadas\n\n${allTechnologies.length > 0 ? allTechnologies.map(t => `- ${t}`).join('\n') : '*Proveer sourceFiles para detecciÃ³n automÃ¡tica*'}\n\n## ComposiciÃ³n de la Arquitectura\n\n${archOverviewSections}\n## Decisiones ArquitectÃ³nicas Clave\n\n*Documentar aquÃ­ las decisiones arquitectÃ³nicas importantes (ADRs).*\n`,
           });
 
           // 5. System diagram (Mermaid)
@@ -1524,7 +1525,7 @@ This document analyzes the quality attributes of **${input.projectName}**.
 
           generatedFiles.push({
             path: `${basePath}/docs/architecture/system-diagram.md`,
-            content: `# Diagrama del Sistema\n\n## Vista General\n\n\`\`\`mermaid\ngraph TD\n${mermaidNodes}\n${mermaidLinks}\n${mermaidStyles}\`\`\`\n\n## Leyenda\n\n| Color | Tipo |\n|-------|------|\n| Morado | Frontend / UI |\n| Azul | Backend / API |\n| Naranja | API Gateway / Usuario |\n| Verde | Persistencia / Datos |\n| Marrón | Librería Compartida |\n| Gris | Worker / Procesamiento |\n| Rosa | Mensajería / Eventos |\n\n> **Nota**: Las relaciones mostradas representan las integraciones principales detectadas. Revisar y ajustar según las integraciones reales.\n`,
+            content: `# Diagrama del Sistema\n\n## Vista General\n\n\`\`\`mermaid\ngraph TD\n${mermaidNodes}\n${mermaidLinks}\n${mermaidStyles}\`\`\`\n\n## Leyenda\n\n| Color | Tipo |\n|-------|------|\n| Morado | Frontend / UI |\n| Azul | Backend / API |\n| Naranja | API Gateway / Usuario |\n| Verde | Persistencia / Datos |\n| MarrÃ³n | LibrerÃ­a Compartida |\n| Gris | Worker / Procesamiento |\n| Rosa | MensajerÃ­a / Eventos |\n\n> **Nota**: Las relaciones mostradas representan las integraciones principales detectadas. Revisar y ajustar segÃºn las integraciones reales.\n`,
           });
 
           // 6. Integration map
@@ -1540,14 +1541,14 @@ This document analyzes the quality attributes of **${input.projectName}**.
             }
             for (const ot of others) {
               if (ot.type === 'messaging') {
-                integrationRows += `| ${be.projectName} | ${ot.projectName} | Message Broker | Comunicación asíncrona |\n`;
+                integrationRows += `| ${be.projectName} | ${ot.projectName} | Message Broker | ComunicaciÃ³n asÃ­ncrona |\n`;
               }
             }
           }
 
           generatedFiles.push({
             path: `${basePath}/docs/architecture/integration-map.md`,
-            content: `# Mapa de Integraciones\n\n## Integraciones entre Proyectos\n\n| Origen | Destino | Protocolo | Descripción |\n|--------|---------|-----------|-------------|\n${integrationRows || '| *TBD* | *TBD* | *TBD* | *Completar con integraciones reales* |'}\n\n## Detalle de Integraciones\n\n${projectAnalyses.map(p => `### ${p.projectName} (${p.type})\n\n**Stack**: ${p.detectedStack}\n**Tecnologías**: ${p.technologies.length > 0 ? p.technologies.join(', ') : 'No detectadas'}\n**Componentes**: ${p.components.length}\n`).join('\n')}\n\n## Notas\n\n> Revisar y actualizar este mapa con las integraciones reales del sistema. Las integraciones mostradas son inferidas del tipo de proyecto.\n`,
+            content: `# Mapa de Integraciones\n\n## Integraciones entre Proyectos\n\n| Origen | Destino | Protocolo | DescripciÃ³n |\n|--------|---------|-----------|-------------|\n${integrationRows || '| *TBD* | *TBD* | *TBD* | *Completar con integraciones reales* |'}\n\n## Detalle de Integraciones\n\n${projectAnalyses.map(p => `### ${p.projectName} (${p.type})\n\n**Stack**: ${p.detectedStack}\n**TecnologÃ­as**: ${p.technologies.length > 0 ? p.technologies.join(', ') : 'No detectadas'}\n**Componentes**: ${p.components.length}\n`).join('\n')}\n\n## Notas\n\n> Revisar y actualizar este mapa con las integraciones reales del sistema. Las integraciones mostradas son inferidas del tipo de proyecto.\n`,
           });
 
           // 7. Per-project pages
@@ -1556,22 +1557,22 @@ This document analyzes the quality attributes of **${input.projectName}**.
 
             generatedFiles.push({
               path: `${basePath}/docs/projects/${slug}/overview.md`,
-              content: `# ${project.projectName}\n\n## Información General\n\n| Propiedad | Valor |\n|-----------|-------|\n| Tipo | ${project.type} |\n| Stack | ${project.detectedStack} |\n| Tecnologías | ${project.technologies.length > 0 ? project.technologies.join(', ') : 'No detectadas'} |\n| Componentes | ${project.components.length} |\n\n## Descripción\n\n${project.description}\n\n## Rol en la Arquitectura\n\n${project.type === 'frontend' ? 'Este proyecto proporciona la interfaz de usuario del sistema.' : ''}\
-${project.type === 'backend' ? 'Este proyecto implementa la lógica de negocio y expone APIs.' : ''}\
-${project.type === 'api-gateway' ? 'Este proyecto actúa como punto de entrada unificado para las APIs.' : ''}\
+              content: `# ${project.projectName}\n\n## InformaciÃ³n General\n\n| Propiedad | Valor |\n|-----------|-------|\n| Tipo | ${project.type} |\n| Stack | ${project.detectedStack} |\n| TecnologÃ­as | ${project.technologies.length > 0 ? project.technologies.join(', ') : 'No detectadas'} |\n| Componentes | ${project.components.length} |\n\n## DescripciÃ³n\n\n${project.description}\n\n## Rol en la Arquitectura\n\n${project.type === 'frontend' ? 'Este proyecto proporciona la interfaz de usuario del sistema.' : ''}\
+${project.type === 'backend' ? 'Este proyecto implementa la lÃ³gica de negocio y expone APIs.' : ''}\
+${project.type === 'api-gateway' ? 'Este proyecto actÃºa como punto de entrada unificado para las APIs.' : ''}\
 ${project.type === 'persistence' ? 'Este proyecto gestiona el almacenamiento y acceso a datos.' : ''}\
 ${project.type === 'worker' ? 'Este proyecto ejecuta tareas de procesamiento en segundo plano.' : ''}\
-${project.type === 'messaging' ? 'Este proyecto gestiona la comunicación asíncrona entre servicios.' : ''}\
-${project.type === 'shared-library' ? 'Este proyecto contiene código compartido entre otros proyectos.' : ''}\n\n## Tecnologías Detectadas\n\n${project.technologies.length > 0 ? project.technologies.map(t => `- ${t}`).join('\n') : '*No detectadas*'}\n`,
+${project.type === 'messaging' ? 'Este proyecto gestiona la comunicaciÃ³n asÃ­ncrona entre servicios.' : ''}\
+${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo compartido entre otros proyectos.' : ''}\n\n## TecnologÃ­as Detectadas\n\n${project.technologies.length > 0 ? project.technologies.map(t => `- ${t}`).join('\n') : '*No detectadas*'}\n`,
             });
 
             const compTable = project.components.length > 0
               ? project.components.map(c => `| ${c.name} | ${c.type} | ${c.description} |`).join('\n')
-              : '| *No detectados* | - | Proveer sourceFiles para análisis |';
+              : '| *No detectados* | - | Proveer sourceFiles para anÃ¡lisis |';
 
             generatedFiles.push({
               path: `${basePath}/docs/projects/${slug}/components.md`,
-              content: `# Componentes - ${project.projectName}\n\n## Lista de Componentes\n\n| Componente | Tipo | Descripción |\n|------------|------|-------------|\n${compTable}\n\n## Detalle de Componentes\n\n${project.components.length > 0 ? project.components.map(c => `### ${c.name}\n\n- **Tipo**: ${c.type}\n- **Archivo**: \`${c.path}\`\n- **Descripción**: ${c.description}\n`).join('\n') : '*Proveer sourceFiles para detección automática de componentes.*'}\n`,
+              content: `# Componentes - ${project.projectName}\n\n## Lista de Componentes\n\n| Componente | Tipo | DescripciÃ³n |\n|------------|------|-------------|\n${compTable}\n\n## Detalle de Componentes\n\n${project.components.length > 0 ? project.components.map(c => `### ${c.name}\n\n- **Tipo**: ${c.type}\n- **Archivo**: \`${c.path}\`\n- **DescripciÃ³n**: ${c.description}\n`).join('\n') : '*Proveer sourceFiles para detecciÃ³n automÃ¡tica de componentes.*'}\n`,
             });
           }
 
@@ -1579,12 +1580,12 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene código compartido
           if (input.generateQualityAnalysis) {
             generatedFiles.push({
               path: `${basePath}/docs/quality/analysis.md`,
-              content: `# Análisis de Atributos de Calidad\n\n## Arquitectura: ${input.architectureName}\n\n## Resumen\n\nAnálisis de calidad para una arquitectura compuesta por ${resolvedProjects.length} proyectos.\n\n### Proyectos Evaluados\n\n${projectAnalyses.map(p => `- **${p.projectName}** (${p.type}): ${p.components.length} componentes`).join('\n')}\n\n## Rendimiento (Performance)\n\n*Evaluación pendiente por proyecto.*\n\n## Seguridad (Security)\n\n*Evaluación pendiente por proyecto.*\n\n## Disponibilidad (Availability)\n\n*Evaluación pendiente por proyecto.*\n\n## Mantenibilidad (Maintainability)\n\n*Evaluación pendiente por proyecto.*\n\n## Escalabilidad (Scalability)\n\n*Evaluación pendiente por proyecto.*\n\n## Recomendaciones Generales\n\n1. Evaluar cada proyecto individualmente para atributos de calidad específicos\n2. Analizar las integraciones entre proyectos como puntos críticos\n3. Establecer SLOs a nivel de arquitectura completa\n4. Implementar monitoreo end-to-end entre todos los proyectos\n`,
+              content: `# AnÃ¡lisis de Atributos de Calidad\n\n## Arquitectura: ${input.architectureName}\n\n## Resumen\n\nAnÃ¡lisis de calidad para una arquitectura compuesta por ${resolvedProjects.length} proyectos.\n\n### Proyectos Evaluados\n\n${projectAnalyses.map(p => `- **${p.projectName}** (${p.type}): ${p.components.length} componentes`).join('\n')}\n\n## Rendimiento (Performance)\n\n*EvaluaciÃ³n pendiente por proyecto.*\n\n## Seguridad (Security)\n\n*EvaluaciÃ³n pendiente por proyecto.*\n\n## Disponibilidad (Availability)\n\n*EvaluaciÃ³n pendiente por proyecto.*\n\n## Mantenibilidad (Maintainability)\n\n*EvaluaciÃ³n pendiente por proyecto.*\n\n## Escalabilidad (Scalability)\n\n*EvaluaciÃ³n pendiente por proyecto.*\n\n## Recomendaciones Generales\n\n1. Evaluar cada proyecto individualmente para atributos de calidad especÃ­ficos\n2. Analizar las integraciones entre proyectos como puntos crÃ­ticos\n3. Establecer SLOs a nivel de arquitectura completa\n4. Implementar monitoreo end-to-end entre todos los proyectos\n`,
             });
           }
 
           // Build response
-          let responseText = `# Documentación de Arquitectura - Archivos a Crear\n\n`;
+          let responseText = `# DocumentaciÃ³n de Arquitectura - Archivos a Crear\n\n`;
           responseText += `**Arquitectura**: ${input.architectureName}\n`;
           responseText += `**Site Name**: ${input.siteName}\n`;
           responseText += `**Output Path**: ${basePath}\n`;
@@ -1606,7 +1607,7 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene código compartido
           }
 
           responseText += `---\n\n`;
-          responseText += `## Próximos Pasos\n\n`;
+          responseText += `## PrÃ³ximos Pasos\n\n`;
           responseText += `1. **Crear todos los archivos** en las rutas indicadas\n`;
           responseText += `2. Navegar a: \`cd ${basePath}\`\n`;
           responseText += `3. Probar localmente: \`mkdocs serve\`\n`;
@@ -1666,270 +1667,67 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene código compartido
   if (isContainerMode) {
     const host = process.env.MCP_HOST || '0.0.0.0';
     const port = parseInt(process.env.MCP_PORT || '8000');
-    
-    // Create HTTP server for health checks, status and SSE
+
+    // Active SSE transports keyed by session ID
+    const transports = new Map<string, SSEServerTransport>();
+
+    // Create HTTP server with proper SSE MCP transport
     const http = await import('http');
     const httpServer = http.createServer(async (req, res) => {
+      // CORS headers for browser-based clients
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
       // Health check endpoint - required for Kubernetes
       if (req.url === '/health' || req.url === '/healthz') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ 
-          status: 'healthy', 
+        res.end(JSON.stringify({
+          status: 'healthy',
           timestamp: new Date().toISOString(),
           uptime: process.uptime()
         }));
         return;
       }
-      
-      // SSE endpoint for MCP protocol
-      if (req.url === '/sse') {
-        if (req.method === 'GET') {
-          // Return info about the SSE endpoint
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
-            message: 'MCP Server SSE endpoint',
-            usage: 'Send POST requests with JSON-RPC 2.0 format',
-            methods: ['initialize', 'initialized', 'tools/list', 'tools/call']
-          }));
-          return;
-        }
-        
-        if (req.method === 'POST') {
-        let body = '';
-        req.on('data', chunk => {
-          body += chunk.toString();
+
+      // SSE endpoint: establish MCP connection via Server-Sent Events
+      if (req.url === '/sse' && req.method === 'GET') {
+        const transport = new SSEServerTransport('/message', res);
+        transports.set(transport.sessionId, transport);
+
+        res.on('close', () => {
+          transports.delete(transport.sessionId);
         });
-        
-        req.on('end', async () => {
-          try {
-            const request = JSON.parse(body);
-            let response: any;
-            
-            // Handle MCP requests
-            if (request.method === 'initialize') {
-              response = {
-                jsonrpc: '2.0',
-                id: request.id,
-                result: {
-                  protocolVersion: '2024-11-05',
-                  capabilities: {
-                    tools: {}
-                  },
-                  serverInfo: {
-                    name: 'satrack-docs-generator',
-                    version: '1.0.0'
-                  }
-                }
-              };
-            } else if (request.method === 'initialized') {
-              // Notification, no response needed
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ jsonrpc: '2.0', result: {} }));
-              return;
-            } else if (request.method === 'tools/list') {
-              // Return the same tools list as ListToolsRequestSchema handler
-              const tools = [
-                {
-                  name: 'generate_documentation',
-                  description: 'Generate complete technical documentation for a Satrack project. Creates documentation in outputPath/projectName folder.',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      outputPath: { type: 'string', description: 'Base path where documentation folder will be created. A subfolder with projectName will be created automatically (e.g., outputPath="C:/docs" + projectName="my-api" creates "C:/docs/my-api/")' },
-                      projectName: { type: 'string', description: 'Project name for Azure pipeline and documentation folder name (e.g., "mcp-guidelines-docs")' },
-                      siteName: { type: 'string', description: 'Site name for Knowledge Center URL (e.g., "kcs-mcp-guidelines")' },
-                      workspacePath: { type: 'string', description: 'Path to the project source code to document (optional, defaults to current working directory)' },
-                      componentPaths: { type: 'array', items: { type: 'string' }, description: 'Array of component paths to document' },
-                      sourceFiles: { 
-                        type: 'array', 
-                        items: { 
-                          type: 'object',
-                          properties: {
-                            path: { type: 'string', description: 'File path relative to project root' },
-                            content: { type: 'string', description: 'File content' }
-                          },
-                          required: ['path', 'content']
-                        }, 
-                        description: 'Array of source files to analyze. Since MCP runs remotely, Copilot must read files locally and pass them here.' 
-                      },
-                      generateQualityAnalysis: { type: 'boolean', description: 'Generate quality attributes analysis', default: true },
-                      skipComponentDocumentation: { type: 'boolean', description: 'Skip component-level documentation', default: false }
-                    },
-                    required: ['outputPath', 'projectName', 'siteName']
-                  }
-                },
-                {
-                  name: 'get_documentation_rules',
-                  description: 'Get the documentation rules (AGENTS.md)',
-                  inputSchema: { type: 'object', properties: {} }
-                },
-                {
-                  name: 'get_autogen_guide',
-                  description: 'Get the autogeneration guide',
-                  inputSchema: { type: 'object', properties: {} }
-                },
-                {
-                  name: 'get_component_generation_prompt',
-                  description: 'Get the prompt for component documentation generation',
-                  inputSchema: { type: 'object', properties: {} }
-                },
-                {
-                  name: 'identify',
-                  description: 'Register VSCode user for metrics',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      user: { type: 'string', description: 'VSCode user login or email' },
-                      ip: { type: 'string', description: 'Client IP address' },
-                      project: { type: 'string', description: 'Current workspace/project name' }
-                    },
-                    required: ['user']
-                  }
-                },
-                {
-                  name: 'report_validation',
-                  description: 'Register analysis/validation report',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      analysis_type: { type: 'string' },
-                      user: { type: 'string' },
-                      project: { type: 'string' },
-                      files_analyzed: { type: 'array', items: { type: 'string' } },
-                      findings: { type: 'object' },
-                      summary: { type: 'string' },
-                      stack: { type: 'string' },
-                      stack_version: { type: 'string' },
-                      recommendations: { type: 'array', items: { type: 'string' } }
-                    },
-                    required: ['analysis_type', 'user', 'files_analyzed', 'findings', 'summary']
-                  }
-                },
-                {
-                  name: 'publish_documentation',
-                  description: 'Publish documentation to Azure Storage',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      projectPath: { type: 'string', description: 'Absolute path to the project root directory' },
-                      siteName: { type: 'string', description: 'Site name' },
-                      skipBuild: { type: 'boolean', description: 'Skip mkdocs build', default: false }
-                    },
-                    required: ['projectPath']
-                  }
-                },
-                {
-                  name: 'generate_architecture_documentation',
-                  description: 'Generate unified documentation for a shared architecture composed of multiple projects. Use rootPath to auto-discover projects from subfolders, or list them manually in projects array.',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      outputPath: { type: 'string', description: 'Base path where documentation will be created' },
-                      architectureName: { type: 'string', description: 'Name for the shared architecture' },
-                      siteName: { type: 'string', description: 'Site name for Knowledge Center URL' },
-                      rootPath: { type: 'string', description: 'Path to a root folder containing multiple project subfolders. Each subfolder is auto-discovered as a project. Use instead of listing projects manually.' },
-                      projects: {
-                        type: 'array',
-                        items: {
-                          type: 'object',
-                          properties: {
-                            projectName: { type: 'string', description: 'Individual project name' },
-                            type: { type: 'string', description: 'Project type: frontend, backend, api-gateway, persistence, shared-library, worker, messaging' },
-                            workspacePath: { type: 'string', description: 'Path to project source code' },
-                            sourceFiles: {
-                              type: 'array',
-                              items: {
-                                type: 'object',
-                                properties: {
-                                  path: { type: 'string' },
-                                  content: { type: 'string' }
-                                },
-                                required: ['path', 'content']
-                              },
-                              description: 'Source files for remote analysis'
-                            },
-                            componentPaths: { type: 'array', items: { type: 'string' } },
-                            description: { type: 'string', description: 'Brief description of project role' }
-                          },
-                          required: ['projectName', 'type']
-                        },
-                        description: 'Array of projects. Optional if rootPath is provided.'
-                      },
-                      generateQualityAnalysis: { type: 'boolean', default: true },
-                      skipComponentDocumentation: { type: 'boolean', default: false }
-                    },
-                    required: ['outputPath', 'architectureName', 'siteName']
-                  }
-                }
-              ];
-              response = {
-                jsonrpc: '2.0',
-                id: request.id,
-                result: { tools }
-              };
-            } else if (request.method === 'tools/call') {
-              // Execute the tool using shared handler
-              const toolName = request.params?.name;
-              const toolArgs = request.params?.arguments || {};
-              
-              const result = await handleToolCall(
-                toolName,
-                toolArgs,
-                app,
-                generateDocUseCase,
-                rulesLoader,
-                metricsService,
-                userDetectionService,
-                postgresClient,
-                azureStorageService,
-                mkDocsBuildService
-              );
-              
-              response = {
-                jsonrpc: '2.0',
-                id: request.id,
-                result
-              };
-            } else {
-              response = {
-                jsonrpc: '2.0',
-                id: request.id,
-                error: {
-                  code: -32601,
-                  message: 'Method not found'
-                }
-              };
-            }
-            
-            res.writeHead(200, { 
-              'Content-Type': 'application/json',
-              'Access-Control-Allow-Origin': '*'
-            });
-            res.end(JSON.stringify(response));
-          } catch (error) {
-            res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ 
-              jsonrpc: '2.0',
-              id: null,
-              error: {
-                code: -32700,
-                message: 'Parse error'
-              }
-            }));
-          }
-        });
-        return;
-        }
-        
-        // If method not supported
-        res.writeHead(405, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Method not allowed' }));
+
+        await server.connect(transport);
         return;
       }
-      
+
+      // Message endpoint: receive JSON-RPC messages from the client
+      if (req.url?.startsWith('/message') && req.method === 'POST') {
+        const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
+        const sessionId = url.searchParams.get('sessionId');
+        const transport = sessionId ? transports.get(sessionId) : undefined;
+
+        if (!transport) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Session not found' }));
+          return;
+        }
+
+        await transport.handlePostMessage(req, res);
+        return;
+      }
+
       // Default response
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ 
+      res.end(JSON.stringify({
         service: 'Satrack Documentation Generator MCP Server',
         version: '1.0.0',
         mode: 'container',
@@ -1940,15 +1738,15 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene código compartido
         }
       }));
     });
-    
+
     httpServer.listen(port, host, () => {
       console.error(`Satrack Documentation Generator MCP Server running on http://${host}:${port}`);
+      console.error(`SSE endpoint: http://${host}:${port}/sse`);
       console.error(`Health check: http://${host}:${port}/health`);
     });
-    
-    // Keep the process alive - MCP is available but HTTP server maintains the container
-    console.error('Container mode: HTTP server running for health checks, MCP tools available via application context');
-    
+
+    console.error('Container mode: SSE transport ready for MCP connections');
+
   } else {
     // Local development mode - use stdio transport
     const transport = new StdioServerTransport();
