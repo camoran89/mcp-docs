@@ -442,6 +442,35 @@ async function handleToolCall(
   azureStorageService: any,
   mkDocsBuildService: any
 ): Promise<{ content: Array<{ type: string; text: string }> }> {
+  // ----------------------------------------------------------------
+  // Auth gate: tools that write to the database require a valid session.
+  // 'identify' and read-only tools are public.
+  // ----------------------------------------------------------------
+  const PUBLIC_TOOLS = new Set([
+    'identify',
+    'get_documentation_rules',
+    'get_autogen_guide',
+    'get_component_generation_prompt',
+  ]);
+
+  if (!PUBLIC_TOOLS.has(toolName)) {
+    if (!userDetectionService.isAuthenticated()) {
+      return {
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            error: 'authentication_required',
+            message:
+              'No se detectó un usuario válido en la sesión. ' +
+              'Antes de continuar, llama a la herramienta "identify" con tu usuario: ' +
+              'identify({ user: "tu.nombre@satrack.com" })',
+            hint: 'Obtén tu usuario con: git config --global user.email',
+          }),
+        }],
+      };
+    }
+  }
+
   try {
     switch (toolName) {
         case 'generate_documentation': {
@@ -995,11 +1024,26 @@ This document analyzes the quality attributes of **${input.projectName}**.
         }
 
         case 'report_validation': {
-          // Validate input
+          // Validate input (user field ignored — we always use the authenticated session)
           const input = ReportValidationInputSchema.parse(toolArgs);
 
-          // Normalize user
-          const normalizedUser = userDetectionService.normalizeUser(input.user);
+          // Always use the authenticated session user, never trust toolArgs.user
+          const normalizedUser = userDetectionService.getCurrentUser();
+
+          // Double barrier: reject if session user is still generic
+          if (userDetectionService.isGenericUser(normalizedUser) || normalizedUser === 'unknown') {
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  error: 'authentication_required',
+                  message:
+                    'La sesión activa no tiene un usuario válido. ' +
+                    'Llama primero a identify({ user: "tu.nombre@satrack.com" })',
+                }),
+              }],
+            };
+          }
 
           // Log validation
           metricsService.logValidation({
