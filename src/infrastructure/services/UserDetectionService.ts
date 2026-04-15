@@ -99,6 +99,8 @@ export class UserDetectionService {
   /**
    * Async variant that falls back to PostgreSQL when tmpfile session is missing.
    * Use this in auth-gated operations.
+   * NOTE: DB fallback now uses 12h TTL (same as tmpfile) to prevent stale shared
+   * sessions from persisting across restarts.
    */
   async getCurrentUserAsync(): Promise<string> {
     // 1. Per-request: Bearer token from Authorization header
@@ -107,12 +109,14 @@ export class UserDetectionService {
       return this.normalizeUser(bearerUser);
     }
 
-    // 2. Shared session file
+    // 2. Shared session file (TTL 12h)
     const user = readSharedSession(u => this.normalizeUser(u));
     if (user && !GENERIC_USERS.has(user)) {
       return user;
     }
-    // 3. Fallback: PostgreSQL
+    // 3. Fallback: PostgreSQL (TTL enforced by GET_LATEST_SESSION — 12h)
+    //    Only used to survive pod restarts within the same 12h window.
+    //    Never returns sessions older than 12h, preventing stale user attribution.
     try {
       const pgUser = await this.db.getLatestSession();
       if (pgUser && !GENERIC_USERS.has(this.normalizeUser(pgUser))) {
