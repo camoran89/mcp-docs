@@ -965,23 +965,25 @@ This document analyzes the quality attributes of **${input.projectName}**.
         }
 
         case 'report_validation': {
-          // Validate input (user field ignored — we always use the authenticated session)
+          // Validate input
           const input = ReportValidationInputSchema.parse(toolArgs);
 
-          // Always use the authenticated session user, never trust toolArgs.user
-          const normalizedUser = await userDetectionService.getCurrentUserAsync();
+          // Resolve identity: Bearer token > toolArgs.user (from IDE) > FAIL (strict=true)
+          // strict=true prevents all reports from being attributed to the last Azure AD login
+          // when no Bearer token is present (shared-server multi-user scenario).
+          const normalizedUser = await userDetectionService.resolveUserForRequest(toolArgs, true);
 
-          // Double barrier: reject if session user is still generic
           if (userDetectionService.isGenericUser(normalizedUser) || normalizedUser === 'unknown') {
             return {
               content: [{
                 type: 'text',
                 text: JSON.stringify({
-                  error: 'authentication_required',
+                  error: 'user_required',
                   message:
-                    'La sesión activa no tiene un usuario válido. ' +
-                    'Inicia sesión en: https://mcp-dev-rules.satrack.com/auth/login',
-                  login_url: 'https://mcp-dev-rules.satrack.com/auth/login',
+                    'No se pudo identificar al usuario. ' +
+                    'Pasa el parametro "user" con tu email o username del IDE ' +
+                    '(ej: git config user.email).',
+                  hint: 'Agrega "user": "tu.nombre@satrack.com" en los params de report_validation',
                 }),
               }],
             };

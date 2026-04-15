@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { GENERIC_USERS } from '../constants/generic-users.js';
 import { SESSION_SECRET } from '../constants/session-secret.js';
-import { SESSION_TTL_MS } from '../constants/session-ttl.js';
 import { PostgresClient } from '../database/PostgresClient.js';
 import * as crypto from 'crypto';
+import { readSharedSession } from './SharedSessionReader.js';
 
 /**
  * Service for detecting current user from various sources
@@ -89,7 +89,7 @@ export class UserDetectionService {
     }
 
     // 2. Fallback: shared session file (legacy — returns last global login)
-    const user = this._readSharedSession();
+    const user = readSharedSession(u => this.normalizeUser(u));
     if (user && !GENERIC_USERS.has(user)) {
       return user;
     }
@@ -108,7 +108,7 @@ export class UserDetectionService {
     }
 
     // 2. Shared session file
-    const user = this._readSharedSession();
+    const user = readSharedSession(u => this.normalizeUser(u));
     if (user && !GENERIC_USERS.has(user)) {
       return user;
     }
@@ -124,30 +124,52 @@ export class UserDetectionService {
     return 'unknown';
   }
 
-  /** Read the most recent valid entry from the cross-MCP shared session file. */
-  private _readSharedSession(): string | null {
-    const os = require('os');
-    const fs = require('fs');
-    const path = require('path');
-    const sessionFile = path.join(os.tmpdir(), 'mcp_satrack_session.json');
-    try {
-      if (!fs.existsSync(sessionFile)) return null;
-      const data = JSON.parse(fs.readFileSync(sessionFile, 'utf-8'));
-      const now = Date.now();
-      let latest: { email: string; ts: number } | null = null;
-      for (const entry of Object.values(data) as any[]) {
-        const tsMs = entry.ts * 1000;
-        if (now - tsMs < SESSION_TTL_MS) {
-          if (!latest || tsMs > latest.ts) {
-            latest = { email: entry.email, ts: tsMs };
-          }
-        }
-      }
-      if (!latest) return null;
-      return this.normalizeUser(latest.email);
-    } catch {
-      return null;
+  /**
+   * Resolve the real identity of the caller for a tool request.
+   *
+   * Priority:
+   *   1. Bearer token (cryptographically verified — per-request identity)
+   *   2. toolArgs.user param (provided explicitly by the agent/IDE via git config or VSCode account)
+   *   3. Last global session (ONLY if strict=false — NOT safe for reports: on a shared server
+   *      getLatestSession() always returns whoever logged in last in Azure AD, e.g. camilo.moran,
+   *      causing all reports without a Bearer token to be attributed to that user)
+   *
+   * @param toolArgs  Parsed tool arguments (may contain a 'user' field)
+   * @param strict    If true, skip the global session fallback. Use for report_validation
+   *                  and any write action that requires exact caller identity.
+   */
+  async resolveUserForRequest(toolArgs: Record<string, any>, strict: boolean = false): Promise<string> {
+    // 1. Bearer token
+    const bearerUser = this.resolveUserFromBearerToken(this._currentAuthHeader);
+    if (bearerUser && !GENERIC_USERS.has(this.normalizeUser(bearerUser))) {
+      return this.normalizeUser(bearerUser);
     }
+
+    // 2. toolArgs.user param
+    const paramUser = (toolArgs?.user ?? '').toString().trim();
+    if (paramUser) {
+      const normalized = this.normalizeUser(paramUser);
+      if (normalized && !GENERIC_USERS.has(normalized)) {
+        return normalized;
+      }
+    }
+
+    // 3. Last global session — only for auth gate (verify someone has logged in).
+    //    Skipped when strict=true to prevent misattribution in shared-server scenarios.
+    if (!strict) {
+      const user = readSharedSession(u => this.normalizeUser(u));
+      if (user && !GENERIC_USERS.has(user)) return user;
+      try {
+        const pgUser = await this.db.getLatestSession();
+        if (pgUser && !GENERIC_USERS.has(this.normalizeUser(pgUser))) {
+          return this.normalizeUser(pgUser);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    return 'unknown';
   }
 
   /**
