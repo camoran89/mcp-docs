@@ -69,6 +69,14 @@ spec:
               name: mcp-postgres-credentials
               key: dsn
               optional: true
+        # Azure AD Session Secret (required for per-user Bearer token auth)
+        # Uses the same secret created by the Python MCPs (mcp-azure-credentials)
+        - name: AZURE_SESSION_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: mcp-azure-credentials
+              key: session-secret
+              optional: true
         - name: VSCODE_MCP_CONFIG
           value: /config/vscode/cline_mcp_settings.json
         - name: TZ

@@ -1684,6 +1684,11 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
       // SSE endpoint for MCP protocol
       if (req.url === '/sse') {
         if (req.method === 'GET') {
+          // Capture Authorization header from SSE connection for per-user identification
+          const authHeader = req.headers['authorization'] as string | undefined;
+          if (authHeader) {
+            userDetectionService.setAuthHeader(authHeader);
+          }
           // Legacy SSE transport: open a persistent text/event-stream connection.
           // VS Code falls back to this when the StreamableHTTP (POST) attempt fails.
           currentSseTransport = new SSEServerTransport('/messages', res);
@@ -1916,6 +1921,11 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
 
       // Messages endpoint - receives JSON-RPC messages from VS Code for the legacy SSE transport
       if (req.url?.startsWith('/messages') && req.method === 'POST') {
+        // Capture Authorization header for per-user identification
+        const authHeader = req.headers['authorization'] as string | undefined;
+        if (authHeader) {
+          userDetectionService.setAuthHeader(authHeader);
+        }
         if (!currentSseTransport) {
           res.writeHead(404, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'No active SSE session. Connect to /sse first.' }));
