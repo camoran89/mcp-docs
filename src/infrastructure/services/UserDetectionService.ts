@@ -33,6 +33,20 @@ export class UserDetectionService {
     this._currentAuthHeader = header;
   }
 
+  isAuthenticatedSessionUser(identifier: string): boolean {
+    const normalizedIdentifier = this.normalizeUser((identifier ?? '').trim());
+    if (!normalizedIdentifier || GENERIC_USERS.has(normalizedIdentifier)) {
+      return false;
+    }
+
+    const sessionUser = readSharedSession(u => this.normalizeUser(u));
+    if (sessionUser && sessionUser === normalizedIdentifier) {
+      return true;
+    }
+
+    return false;
+  }
+
   /**
    * Resolve user email from a Bearer JWT token (same HS256 tokens the Python MCPs issue).
    */
@@ -149,11 +163,12 @@ export class UserDetectionService {
       return this.normalizeUser(bearerUser);
     }
 
-    // 2. toolArgs.user param
+    // 2. toolArgs.user param — only valid for strict actions if it matches
+    //    an authenticated Azure AD shared session.
     const paramUser = (toolArgs?.user ?? '').toString().trim();
     if (paramUser) {
       const normalized = this.normalizeUser(paramUser);
-      if (normalized && !GENERIC_USERS.has(normalized)) {
+      if (strict && normalized && !GENERIC_USERS.has(normalized) && this.isAuthenticatedSessionUser(paramUser)) {
         return normalized;
       }
     }
