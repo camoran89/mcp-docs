@@ -31,6 +31,40 @@ ORDER BY updated_at DESC
 LIMIT 1
 `;
 
+export const CREATE_USER_SESSIONS_TABLE = `
+CREATE TABLE IF NOT EXISTS mcp_user_sessions (
+    id           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    email        VARCHAR(255) NOT NULL,
+    display_name VARCHAR(255) NOT NULL,
+    token        TEXT NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    logout       SMALLINT NOT NULL DEFAULT 0
+);
+`;
+
+export const CREATE_INDEX_USER_SESSIONS_EMAIL = `
+CREATE INDEX IF NOT EXISTS idx_user_sessions_email ON mcp_user_sessions(email);
+`;
+
+export const CREATE_INDEX_USER_SESSIONS_TOKEN = `
+CREATE INDEX IF NOT EXISTS idx_user_sessions_token ON mcp_user_sessions(token);
+`;
+
+export const INSERT_USER_SESSION = `
+INSERT INTO mcp_user_sessions (email, display_name, token, logout)
+VALUES ($1, $2, $3, 0)
+RETURNING id
+`;
+
+export const LOGOUT_USER_SESSION_BY_TOKEN = `
+UPDATE mcp_user_sessions SET logout = 1 WHERE token = $1 AND logout = 0
+`;
+
+export const EXPIRE_OLD_USER_SESSIONS = `
+UPDATE mcp_user_sessions SET logout = 1
+WHERE logout = 0 AND created_at < NOW() - INTERVAL '30 days'
+`;
+
 export const CREATE_VALIDATION_REPORTS_TABLE = `
 CREATE TABLE IF NOT EXISTS validation_reports (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

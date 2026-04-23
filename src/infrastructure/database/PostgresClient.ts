@@ -134,6 +134,9 @@ export class PostgresClient {
         { name: 'report stack index', query: queries.CREATE_INDEX_REPORT_STACK },
         { name: 'analysis type index', query: queries.CREATE_INDEX_ANALYSIS_TYPE },
         { name: 'mcp_sessions table', query: queries.CREATE_SESSIONS_TABLE },
+        { name: 'mcp_user_sessions table', query: queries.CREATE_USER_SESSIONS_TABLE },
+        { name: 'user sessions email index', query: queries.CREATE_INDEX_USER_SESSIONS_EMAIL },
+        { name: 'user sessions token index', query: queries.CREATE_INDEX_USER_SESSIONS_TOKEN },
       ];
 
       for (const step of schemaSteps) {
@@ -188,6 +191,35 @@ export class PostgresClient {
     } catch (error) {
       console.warn('⚠️  PostgreSQL getLatestSession failed:', error);
       return null;
+    } finally {
+      if (client) client.release();
+    }
+  }
+
+  async createUserSession(email: string, displayName: string, token: string): Promise<string | null> {
+    if (!this.enabled || !this.pool || !this.connected) return null;
+    let client: PoolClient | null = null;
+    try {
+      client = await this.pool.connect();
+      await client.query(queries.EXPIRE_OLD_USER_SESSIONS);
+      const result = await client.query<{ id: string }>(queries.INSERT_USER_SESSION, [email.toLowerCase(), displayName, token]);
+      return result.rows[0]?.id ?? null;
+    } catch (error) {
+      console.warn('⚠️  PostgreSQL createUserSession failed:', error);
+      return null;
+    } finally {
+      if (client) client.release();
+    }
+  }
+
+  async logoutUserSession(token: string): Promise<void> {
+    if (!this.enabled || !this.pool || !this.connected) return;
+    let client: PoolClient | null = null;
+    try {
+      client = await this.pool.connect();
+      await client.query(queries.LOGOUT_USER_SESSION_BY_TOKEN, [token]);
+    } catch (error) {
+      console.warn('⚠️  PostgreSQL logoutUserSession failed:', error);
     } finally {
       if (client) client.release();
     }

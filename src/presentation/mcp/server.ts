@@ -1682,6 +1682,121 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
         }));
         return;
       }
+
+      // POST /auth/login  →  email+password ROPC login via Azure AD
+      if (req.url === '/auth/login' && req.method === 'POST') {
+        let body = '';
+        req.on('data', (chunk: Buffer) => { body += chunk.toString(); });
+        req.on('end', async () => {
+          try {
+            const { email, password } = JSON.parse(body) as { email?: string; password?: string };
+            const clientId = process.env.AZURE_CLIENT_ID ?? '';
+            const clientSecret = process.env.AZURE_CLIENT_SECRET ?? '';
+            const tenantId = process.env.AZURE_TENANT_ID ?? '';
+            const sessionSecret = process.env.AZURE_SESSION_SECRET ?? '';
+            const allowedDomains = (process.env.AZURE_ALLOWED_EMAIL_DOMAINS ?? 'satrack.com').split(',').map(d => d.trim());
+
+            if (!clientId || !clientSecret || !tenantId || !sessionSecret) {
+              res.writeHead(503, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'Azure AD authentication is not configured on this server.' }));
+              return;
+            }
+
+            const userEmail = (email ?? '').trim().toLowerCase();
+            const userPassword = (password ?? '').trim();
+
+            if (!userEmail || !userPassword) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'email and password are required' }));
+              return;
+            }
+
+            const domain = userEmail.split('@')[1] ?? '';
+            if (!allowedDomains.includes(domain)) {
+              res.writeHead(403, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: `Only corporate accounts (${allowedDomains.join(', ')}) are allowed` }));
+              return;
+            }
+
+            const tokenParams = new URLSearchParams({
+              client_id: clientId,
+              client_secret: clientSecret,
+              grant_type: 'password',
+              username: userEmail,
+              password: userPassword,
+              scope: 'openid profile email User.Read',
+            });
+
+            const tokenResp = await fetch(
+              `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
+              { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: tokenParams.toString() },
+            );
+
+            if (!tokenResp.ok) {
+              const txt = await tokenResp.text();
+              res.writeHead(401, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: 'invalid_credentials', detail: txt }));
+              return;
+            }
+
+            const tokenData = await tokenResp.json() as { access_token: string };
+            const meResp = await fetch('https://graph.microsoft.com/v1.0/me', {
+              headers: { Authorization: `Bearer ${tokenData.access_token}` },
+            });
+
+            const me = await meResp.json() as { mail?: string; userPrincipalName?: string; displayName?: string };
+            const resolvedEmail = ((me.mail ?? me.userPrincipalName ?? '').toLowerCase()) || userEmail;
+            const displayName = me.displayName ?? resolvedEmail;
+
+            const { SignJWT } = await import('jose');
+            const SESSION_DURATION_SECONDS = 30 * 24 * 60 * 60;
+            const secretKey = new TextEncoder().encode(sessionSecret);
+            const sessionToken = await new SignJWT({ sub: resolvedEmail, name: displayName })
+              .setProtectedHeader({ alg: 'HS256' })
+              .setExpirationTime(`${SESSION_DURATION_SECONDS}s`)
+              .setIssuedAt()
+              .sign(secretKey);
+
+            await postgresClient.storeSession(resolvedEmail, displayName);
+            await postgresClient.createUserSession(resolvedEmail, displayName, sessionToken);
+
+            const cookieStr = `mcp_session=${sessionToken}; Max-Age=${SESSION_DURATION_SECONDS}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': cookieStr });
+            res.end(JSON.stringify({
+              ok: true,
+              email: resolvedEmail,
+              display_name: displayName,
+              token: sessionToken,
+              token_type: 'Bearer',
+              expires_in: SESSION_DURATION_SECONDS,
+            }));
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Authentication error', detail: msg }));
+          }
+        });
+        return;
+      }
+
+      // GET+POST /auth/logout  →  mark session logout=1 in DB and clear cookie
+      if (req.url === '/auth/logout' && (req.method === 'GET' || req.method === 'POST')) {
+        const cookieHeader = req.headers['cookie'] ?? '';
+        const cookieMatch = /mcp_session=([^;]+)/.exec(cookieHeader);
+        const cookieToken = cookieMatch?.[1] ?? '';
+        const authHeader = (req.headers['authorization'] ?? '') as string;
+        const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        const sessionToken = cookieToken || bearerToken;
+        if (sessionToken) {
+          await postgresClient.logoutUserSession(sessionToken);
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Set-Cookie': 'mcp_session=; Max-Age=0; Path=/; HttpOnly',
+        });
+        res.end(JSON.stringify({ ok: true, message: 'Session cleared' }));
+        return;
+      }
       
       // SSE endpoint for MCP protocol
       if (req.url === '/sse') {
