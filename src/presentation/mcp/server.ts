@@ -200,6 +200,20 @@ async function initializeServer(): Promise<void> {
         },
       },
       {
+        name: 'get_user_info',
+        description:
+          'Check whether there is an authenticated Azure AD session before using any other MCP tool.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            user: {
+              type: 'string',
+              description: 'Optional IDE user hint used only when it matches an authenticated shared session',
+            },
+          },
+        },
+      },
+      {
         name: 'get_documentation_rules',
         description:
           'Get the documentation rules and guidelines from AGENTS.md. ' +
@@ -411,13 +425,10 @@ async function handleToolCall(
   mkDocsBuildService: any
 ): Promise<{ content: Array<{ type: string; text: string }> }> {
   // ----------------------------------------------------------------
-  // Auth gate: tools that write to the database require a valid session.
-  // Read-only tools are public.
+  // Auth gate: only get_user_info can run before login.
   // ----------------------------------------------------------------
   const PUBLIC_TOOLS = new Set([
-    'get_documentation_rules',
-    'get_autogen_guide',
-    'get_component_generation_prompt',
+    'get_user_info',
   ]);
 
   if (!PUBLIC_TOOLS.has(toolName)) {
@@ -961,6 +972,36 @@ This document analyzes the quality attributes of **${input.projectName}**.
                 text: `# Component Generation Prompt\n\n${prompt}`,
               },
             ],
+          };
+        }
+
+        case 'get_user_info': {
+          const normalizedUser = await userDetectionService.resolveUserForRequest(toolArgs, true);
+
+          if (!userDetectionService.isGenericUser(normalizedUser) && normalizedUser !== 'unknown') {
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  username: normalizedUser,
+                  source: 'authenticated_request',
+                  requires_login: false,
+                }),
+              }],
+            };
+          }
+
+          return {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                username: null,
+                source: 'none',
+                requires_login: true,
+                requires_identify: true,
+                login_url: 'https://mcp-dev-rules.satrack.com/auth/login',
+              }),
+            }],
           };
         }
 
@@ -1820,6 +1861,16 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
                       skipComponentDocumentation: { type: 'boolean', description: 'Skip component-level documentation', default: false }
                     },
                     required: ['outputPath', 'projectName', 'siteName']
+                  }
+                },
+                {
+                  name: 'get_user_info',
+                  description: 'Check whether there is an authenticated Azure AD session before using any other MCP tool',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      user: { type: 'string', description: 'Optional IDE user hint tied to an authenticated shared session' }
+                    }
                   }
                 },
                 {
