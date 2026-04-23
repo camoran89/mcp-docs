@@ -1713,6 +1713,17 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
         return;
       }
 
+      const getEffectiveAuthHeader = (): string | undefined => {
+        const authHeader = req.headers['authorization'];
+        if (typeof authHeader === 'string' && authHeader.trim()) {
+          return authHeader;
+        }
+
+        const cookieHeader = typeof req.headers['cookie'] === 'string' ? req.headers['cookie'] : '';
+        const cookieMatch = /mcp_session=([^;]+)/.exec(cookieHeader);
+        return cookieMatch?.[1] ? `Bearer ${cookieMatch[1]}` : undefined;
+      };
+
       // Health check endpoint - required for Kubernetes
       if (req.url === '/health' || req.url === '/healthz') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1784,8 +1795,8 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
       // SSE endpoint for MCP protocol
       if (req.url === '/sse') {
         if (req.method === 'GET') {
-          // Capture Authorization header from SSE connection for per-user identification
-          const authHeader = req.headers['authorization'] as string | undefined;
+          // Capture request auth from Authorization header or mcp_session cookie.
+          const authHeader = getEffectiveAuthHeader();
           if (authHeader) {
             userDetectionService.setAuthHeader(authHeader);
           }
@@ -2031,8 +2042,8 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
 
       // Messages endpoint - receives JSON-RPC messages from VS Code for the legacy SSE transport
       if (req.url?.startsWith('/messages') && req.method === 'POST') {
-        // Capture Authorization header for per-user identification
-        const authHeader = req.headers['authorization'] as string | undefined;
+        // Capture request auth from Authorization header or mcp_session cookie.
+        const authHeader = getEffectiveAuthHeader();
         if (authHeader) {
           userDetectionService.setAuthHeader(authHeader);
         }
