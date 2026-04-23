@@ -1683,12 +1683,13 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
         return;
       }
 
-      // GET /auth/login  →  render manual HTML login form
+      // GET /auth/login  →  render interactive Azure AD login page
       if (req.url === '/auth/login' && req.method === 'GET') {
         const allowedDomains = (process.env.AZURE_ALLOWED_EMAIL_DOMAINS ?? 'satrack.com')
           .split(',')
           .map((domain) => domain.trim())
           .filter(Boolean);
+        const loginUrl = 'https://mcp-dev-rules.satrack.com/auth/login';
 
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(`
@@ -1702,14 +1703,9 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
             <body style="font-family:Segoe UI,sans-serif;background:#f3f5f7;margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;">
               <div style="background:#fff;padding:32px;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.08);width:100%;max-width:440px;">
                 <h2 style="margin-top:0">Iniciar sesión</h2>
-                <p>Ingresa manualmente tu correo corporativo y tu contraseña de Azure AD.</p>
-                <form method="post" action="/auth/login" style="display:flex;flex-direction:column;gap:12px;">
-                  <label for="email" style="font-weight:600">Correo corporativo</label>
-                  <input id="email" name="email" type="email" required autocomplete="username" style="padding:10px 12px;border:1px solid #d0d7de;border-radius:6px;" />
-                  <label for="password" style="font-weight:600">Contraseña</label>
-                  <input id="password" name="password" type="password" required autocomplete="current-password" style="padding:10px 12px;border:1px solid #d0d7de;border-radius:6px;" />
-                  <button type="submit" style="margin-top:8px;padding:12px 16px;border:none;border-radius:6px;background:#0078d4;color:#fff;font-weight:600;cursor:pointer;">Iniciar sesión</button>
-                </form>
+                <p>Continúa con el inicio de sesión corporativo de Azure AD. Este flujo soporta MFA y políticas de acceso condicional.</p>
+                <a href="${loginUrl}" style="display:inline-block;margin-top:8px;padding:12px 16px;border:none;border-radius:6px;background:#0078d4;color:#fff;font-weight:600;cursor:pointer;text-decoration:none;">Continuar con Azure AD</a>
+                <p style="font-size:.85rem;color:#666;margin-top:16px;">Completa el reto de Microsoft en el navegador y luego vuelve a VS Code.</p>
                 <p style="font-size:.82rem;color:#666;margin-top:16px;">Solo se permiten cuentas corporativas: <strong>${allowedDomains.join(', ') || '@satrack.com'}</strong>.</p>
               </div>
             </body>
@@ -1718,156 +1714,10 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
         return;
       }
 
-      // POST /auth/login  →  email+password ROPC login via Azure AD
+      // POST /auth/login  →  redirect to interactive Azure AD login
       if (req.url === '/auth/login' && req.method === 'POST') {
-        let body = '';
-        req.on('data', (chunk: Buffer) => { body += chunk.toString(); });
-        req.on('end', async () => {
-          try {
-            const contentType = (req.headers['content-type'] ?? '').toLowerCase();
-            const expectsHtml = !contentType.includes('application/json');
-            const payload = contentType.includes('application/json')
-              ? JSON.parse(body) as { email?: string; password?: string }
-              : (() => {
-                  const params = new URLSearchParams(body);
-                  return {
-                    email: params.get('email') ?? undefined,
-                    password: params.get('password') ?? undefined,
-                  };
-                })();
-            const { email, password } = payload;
-            const clientId = process.env.AZURE_CLIENT_ID ?? '';
-            const clientSecret = process.env.AZURE_CLIENT_SECRET ?? '';
-            const tenantId = process.env.AZURE_TENANT_ID ?? '';
-            const sessionSecret = process.env.AZURE_SESSION_SECRET ?? '';
-            const allowedDomains = (process.env.AZURE_ALLOWED_EMAIL_DOMAINS ?? 'satrack.com').split(',').map(d => d.trim());
-
-            if (!clientId || !clientSecret || !tenantId || !sessionSecret) {
-              if (expectsHtml) {
-                res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
-                res.end('<html><body><p>Azure AD authentication is not configured on this server.</p><a href="/auth/login">Volver</a></body></html>');
-                return;
-              }
-              res.writeHead(503, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ error: 'Azure AD authentication is not configured on this server.' }));
-              return;
-            }
-
-            const userEmail = (email ?? '').trim().toLowerCase();
-            const userPassword = (password ?? '').trim();
-
-            if (!userEmail || !userPassword) {
-              if (expectsHtml) {
-                res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-                res.end('<html><body><p>Debes ingresar correo y contraseña.</p><a href="/auth/login">Volver</a></body></html>');
-                return;
-              }
-              res.writeHead(400, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ error: 'email and password are required' }));
-              return;
-            }
-
-            const domain = userEmail.split('@')[1] ?? '';
-            if (!allowedDomains.includes(domain)) {
-              if (expectsHtml) {
-                res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
-                res.end(`<html><body><p>Solo se permiten cuentas corporativas (${allowedDomains.join(', ')}).</p><a href="/auth/login">Volver</a></body></html>`);
-                return;
-              }
-              res.writeHead(403, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ error: `Only corporate accounts (${allowedDomains.join(', ')}) are allowed` }));
-              return;
-            }
-
-            const tokenParams = new URLSearchParams({
-              client_id: clientId,
-              client_secret: clientSecret,
-              grant_type: 'password',
-              username: userEmail,
-              password: userPassword,
-              scope: 'openid profile email User.Read',
-            });
-
-            const tokenResp = await fetch(
-              `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
-              { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: tokenParams.toString() },
-            );
-
-            if (!tokenResp.ok) {
-              const txt = await tokenResp.text();
-              if (expectsHtml) {
-                res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
-                res.end(`<html><body><p>${txt}</p><a href="/auth/login">Volver</a></body></html>`);
-                return;
-              }
-              res.writeHead(401, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ error: 'invalid_credentials', detail: txt }));
-              return;
-            }
-
-            const tokenData = await tokenResp.json() as { access_token: string };
-            const meResp = await fetch('https://graph.microsoft.com/v1.0/me', {
-              headers: { Authorization: `Bearer ${tokenData.access_token}` },
-            });
-
-            const me = await meResp.json() as { mail?: string; userPrincipalName?: string; displayName?: string };
-            const resolvedEmail = ((me.mail ?? me.userPrincipalName ?? '').toLowerCase()) || userEmail;
-            const displayName = me.displayName ?? resolvedEmail;
-
-            const { SignJWT } = await import('jose');
-            const SESSION_DURATION_SECONDS = 30 * 24 * 60 * 60;
-            const secretKey = new TextEncoder().encode(sessionSecret);
-            const sessionToken = await new SignJWT({ sub: resolvedEmail, name: displayName })
-              .setProtectedHeader({ alg: 'HS256' })
-              .setExpirationTime(`${SESSION_DURATION_SECONDS}s`)
-              .setIssuedAt()
-              .sign(secretKey);
-
-            await postgresClient.storeSession(resolvedEmail, displayName);
-            await postgresClient.createUserSession(resolvedEmail, displayName, sessionToken);
-
-            const cookieStr = `mcp_session=${sessionToken}; Max-Age=${SESSION_DURATION_SECONDS}; Path=/; HttpOnly; Secure; SameSite=Lax`;
-            if (expectsHtml) {
-              res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': cookieStr });
-              res.end(`
-                <!DOCTYPE html>
-                <html lang="es">
-                  <body style="font-family:Segoe UI,sans-serif;background:#f3f5f7;margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;">
-                    <div style="background:#fff;padding:32px;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.08);width:100%;max-width:680px;text-align:center;">
-                      <h2>✅ Autenticación exitosa</h2>
-                      <p>Bienvenido, <strong>${displayName}</strong> (${resolvedEmail})</p>
-                      <p>Tu sesión durará 30 días.</p>
-                      <div style="margin:20px 0;padding:16px;border:1px solid #d0d7de;border-radius:8px;background:#f6f8fa;text-align:left;font-family:monospace;white-space:pre-wrap;word-break:break-all;">"headers": {
-  "Authorization": "Bearer ${sessionToken}"
-}</div>
-                      <p>Puedes cerrar esta ventana y volver a VS Code.</p>
-                    </div>
-                  </body>
-                </html>
-              `);
-              return;
-            }
-            res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': cookieStr });
-            res.end(JSON.stringify({
-              ok: true,
-              email: resolvedEmail,
-              display_name: displayName,
-              token: sessionToken,
-              token_type: 'Bearer',
-              expires_in: SESSION_DURATION_SECONDS,
-            }));
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            const contentType = (req.headers['content-type'] ?? '').toLowerCase();
-            if (!contentType.includes('application/json')) {
-              res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
-              res.end(`<html><body><p>${msg}</p><a href="/auth/login">Volver</a></body></html>`);
-              return;
-            }
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Authentication error', detail: msg }));
-          }
-        });
+        res.writeHead(303, { Location: 'https://mcp-dev-rules.satrack.com/auth/login' });
+        res.end();
         return;
       }
 
