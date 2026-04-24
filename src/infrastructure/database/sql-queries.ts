@@ -78,15 +78,7 @@ WHERE token = $1
     AND logout = 0
     AND validated = TRUE
     AND created_at >= NOW() - INTERVAL '30 days'
-    AND id = (
-            SELECT id
-            FROM mcp_user_sessions
-            WHERE logout = 0
-                AND validated = TRUE
-                AND created_at >= NOW() - INTERVAL '30 days'
-            ORDER BY created_at DESC
-            LIMIT 1
-    )
+ORDER BY created_at DESC
 LIMIT 1
 `;
 
@@ -99,7 +91,8 @@ WHERE token = $1
     AND id = (
             SELECT id
             FROM mcp_user_sessions
-            WHERE logout = 0
+            WHERE token = $1
+                AND logout = 0
                 AND created_at >= NOW() - INTERVAL '30 days'
             ORDER BY created_at DESC
             LIMIT 1
