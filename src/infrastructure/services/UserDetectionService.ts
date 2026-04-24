@@ -136,10 +136,6 @@ export class UserDetectionService {
       }
     }
 
-    // Fallback: verificar directamente en DB sin persistir en memoria/archivo
-    const dbEmail = await this.db.getLatestSession();
-    if (dbEmail) return this.normalizeUser(dbEmail);
-
     return 'unknown';
   }
 
