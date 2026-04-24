@@ -13,6 +13,10 @@ export class UserDetectionService {
   /** Authorization header captured from the current HTTP request. */
   private _currentAuthHeader: string | null = null;
 
+  /** Per-process user set after explicit token authentication (get_user_info).
+   * Used as fallback when no auth header is present in the request. */
+  private _processUser: string | null = null;
+
   constructor(private readonly db: PostgresClient) {}
 
   /**
@@ -42,6 +46,7 @@ export class UserDetectionService {
     const latestSession = await this.db.validateLatestUserSessionToken(token);
     if (latestSession) {
       await this.db.storeSession(latestSession.email, latestSession.displayName);
+      this._processUser = this.normalizeUser(latestSession.email);
       return this.normalizeUser(latestSession.email);
     }
 
@@ -50,6 +55,7 @@ export class UserDetectionService {
       const email = await this.db.resolveApiKey(token);
       if (email) {
         await this.db.storeSession(email, email);
+        this._processUser = this.normalizeUser(email);
         return this.normalizeUser(email);
       }
     }
@@ -135,6 +141,9 @@ export class UserDetectionService {
         }
       }
     }
+
+    // Per-process fallback: set after explicit token authentication (get_user_info)
+    if (this._processUser) return this._processUser;
 
     return 'unknown';
   }
