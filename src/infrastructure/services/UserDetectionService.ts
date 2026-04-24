@@ -1,8 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { GENERIC_USERS } from '../constants/generic-users.js';
-import { SESSION_SECRET } from '../constants/session-secret.js';
 import { PostgresClient } from '../database/PostgresClient.js';
-import * as crypto from 'crypto';
 import { readSharedSession } from './SharedSessionReader.js';
 import { writeSharedSession } from './SharedSessionWriter.js';
 
@@ -65,97 +63,28 @@ export class UserDetectionService {
   }
 
   /**
-   * Resolve user email from a Bearer JWT token (same HS256 tokens the Python MCPs issue).
-   * Sync — only handles JWT. For sk-* permanent API keys use resolveUserFromBearerAsync.
+   * Request authentication must be resolved against PostgreSQL.
+   * Local JWT/shared-session fallback is intentionally disabled.
    */
-  resolveUserFromBearerToken(authorization: string | null): string | null {
-    if (!authorization || !authorization.startsWith('Bearer ') || !SESSION_SECRET) {
-      return null;
-    }
-    const token = authorization.slice(7).trim();
-    if (!token) return null;
-    // sk-* keys require DB lookup — skip here
-    if (token.startsWith('sk-')) return null;
-
-    try {
-      const parts = token.split('.');
-      if (parts.length !== 3) return null;
-
-      // Verify HS256 signature
-      const signingInput = `${parts[0]}.${parts[1]}`;
-      const expectedSig = crypto
-        .createHmac('sha256', SESSION_SECRET)
-        .update(signingInput)
-        .digest('base64url');
-      // Normalize: strip trailing '='
-      const actualSig = parts[2].replace(/=+$/, '');
-      const expectedNorm = expectedSig.replace(/=+$/, '');
-      if (!crypto.timingSafeEqual(Buffer.from(actualSig), Buffer.from(expectedNorm))) {
-        return null;
-      }
-
-      // Decode payload
-      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8'));
-
-      // Check expiration
-      if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
-        return null;
-      }
-
-      return payload.sub || null;
-    } catch {
-      return null;
-    }
+  resolveUserFromBearerToken(_authorization: string | null): string | null {
+    return null;
   }
 
   /**
-   * Get current user from Azure AD shared session file, falling back to
-   * PostgreSQL when the tmpfile is lost (e.g. after pod restart).
-   *
-   * Session file: %TEMP%/mcp_satrack_session.json
-   * TTL: 12 hours for tmpfile; 30 days for PostgreSQL fallback.
+   * Synchronous lookup no longer trusts local JWT/shared-session state.
+   * Request authentication must be resolved asynchronously against PostgreSQL.
    */
   getCurrentUser(): string {
-    // 1. Per-request: Bearer token from Authorization header
-    const bearerUser = this.resolveUserFromBearerToken(this._currentAuthHeader);
-    if (bearerUser && !GENERIC_USERS.has(this.normalizeUser(bearerUser))) {
-      return this.normalizeUser(bearerUser);
-    }
-
-    // 2. Fallback: shared session file (legacy — returns last global login)
-    const user = readSharedSession(u => this.normalizeUser(u));
-    if (user && !GENERIC_USERS.has(user)) {
-      return user;
-    }
     return 'unknown';
   }
 
   /**
-   * Async variant that falls back to PostgreSQL when tmpfile session is missing.
-   * Use this in auth-gated operations.
-   * NOTE: DB fallback now uses 12h TTL (same as tmpfile) to prevent stale shared
-   * sessions from persisting across restarts.
+   * Async lookup resolves only request credentials validated in PostgreSQL.
    */
   async getCurrentUserAsync(): Promise<string> {
-    // 1. Per-request: Bearer token from Authorization header
-    const bearerUser = this.resolveUserFromBearerToken(this._currentAuthHeader);
-    if (bearerUser && !GENERIC_USERS.has(this.normalizeUser(bearerUser))) {
-      return this.normalizeUser(bearerUser);
-    }
-
-    // 2. Shared session file (TTL 12h)
-    const user = readSharedSession(u => this.normalizeUser(u));
-    if (user && !GENERIC_USERS.has(user)) {
+    const user = await this.resolveUserForRequest({}, true);
+    if (!GENERIC_USERS.has(user) && user !== 'unknown') {
       return user;
-    }
-    // 3. Fallback: PostgreSQL validated session
-    try {
-      const pgUser = await this.db.getLatestValidatedSession();
-      if (pgUser && !GENERIC_USERS.has(this.normalizeUser(pgUser))) {
-        return this.normalizeUser(pgUser);
-      }
-    } catch {
-      // ignore
     }
     return 'unknown';
   }
@@ -164,23 +93,17 @@ export class UserDetectionService {
    * Resolve the real identity of the caller for a tool request.
    *
    * Priority:
-   *   1. Bearer token (cryptographically verified — per-request identity)
-   *   2. toolArgs.user param (provided explicitly by the agent/IDE via git config or VSCode account)
-  *   3. Last validated session (ONLY if strict=false — used to survive restarts after
-  *      the user already validated the pasted token in get_user_info)
+   *   1. Bearer token or cookie validated in PostgreSQL
+   *   2. Permanent API key resolved in PostgreSQL
    *
-   * @param toolArgs  Parsed tool arguments (may contain a 'user' field)
-   * @param strict    If true, skip the global session fallback. Use for report_validation
-   *                  and any write action that requires exact caller identity.
+   * @param toolArgs  Parsed tool arguments. Kept for compatibility with existing call sites.
+   * @param strict    Kept for compatibility with existing call sites.
    */
   async resolveUserForRequest(toolArgs: Record<string, any>, strict: boolean = false): Promise<string> {
-    // 1. Bearer token — JWT (sync) or permanent API key sk-* (async via DB)
+    void toolArgs;
+    void strict;
+
     const authorization = this._currentAuthHeader;
-    const bearerUser = this.resolveUserFromBearerToken(authorization);
-    if (bearerUser && !GENERIC_USERS.has(this.normalizeUser(bearerUser))) {
-      return this.normalizeUser(bearerUser);
-    }
-    // sk-* permanent API key lookup
     if (authorization?.startsWith('Bearer ')) {
       const token = authorization.slice(7).trim();
       if (token.startsWith('sk-')) {
@@ -188,31 +111,13 @@ export class UserDetectionService {
         if (apiEmail && !GENERIC_USERS.has(this.normalizeUser(apiEmail))) {
           return this.normalizeUser(apiEmail);
         }
-      }
-    }
-
-    // 2. toolArgs.user param — only valid for strict actions if it matches
-    //    an authenticated Azure AD shared session.
-    const paramUser = (toolArgs?.user ?? '').toString().trim();
-    if (paramUser) {
-      const normalized = this.normalizeUser(paramUser);
-      if (strict && normalized && !GENERIC_USERS.has(normalized) && this.isAuthenticatedSessionUser(paramUser)) {
-        return normalized;
-      }
-    }
-
-    // 3. Last global session — only for auth gate (verify someone has logged in).
-    //    Skipped when strict=true to prevent misattribution in shared-server scenarios.
-    if (!strict) {
-      const user = readSharedSession(u => this.normalizeUser(u));
-      if (user && !GENERIC_USERS.has(user)) return user;
-      try {
-        const pgUser = await this.db.getLatestValidatedSession();
-        if (pgUser && !GENERIC_USERS.has(this.normalizeUser(pgUser))) {
-          return this.normalizeUser(pgUser);
+      } else {
+        const latestSession = await this.db.resolveLatestUserSessionToken(token);
+        if (latestSession && !GENERIC_USERS.has(this.normalizeUser(latestSession.email))) {
+          writeSharedSession(latestSession.email, latestSession.displayName);
+          await this.db.storeSession(latestSession.email, latestSession.displayName);
+          return this.normalizeUser(latestSession.email);
         }
-      } catch {
-        // ignore
       }
     }
 
@@ -228,21 +133,11 @@ export class UserDetectionService {
   }
 
   /**
-   * Async variant that also resolves permanent API keys (sk-*).
+   * Async variant that resolves only DB-backed request credentials.
    */
   async isAuthenticatedAsync(): Promise<boolean> {
-    // 1. Sync check first (JWT + session file)
-    if (this.isAuthenticated()) return true;
-    // 2. sk-* permanent API key lookup
-    const authorization = this._currentAuthHeader;
-    if (authorization?.startsWith('Bearer ')) {
-      const token = authorization.slice(7).trim();
-      if (token.startsWith('sk-')) {
-        const email = await this.db.resolveApiKey(token);
-        if (email && !GENERIC_USERS.has(this.normalizeUser(email))) return true;
-      }
-    }
-    return false;
+    const user = await this.resolveUserForRequest({}, true);
+    return !GENERIC_USERS.has(user) && user !== 'unknown';
   }
 
   /**
