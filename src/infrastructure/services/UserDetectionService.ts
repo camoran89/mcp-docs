@@ -41,11 +41,23 @@ export class UserDetectionService {
     if (!token) return null;
 
     const latestSession = await this.db.validateLatestUserSessionToken(token);
-    if (!latestSession) return null;
+    if (latestSession) {
+      writeSharedSession(latestSession.email, latestSession.displayName);
+      await this.db.storeSession(latestSession.email, latestSession.displayName);
+      return this.normalizeUser(latestSession.email);
+    }
 
-    writeSharedSession(latestSession.email, latestSession.displayName);
-    await this.db.storeSession(latestSession.email, latestSession.displayName);
-    return this.normalizeUser(latestSession.email);
+    // Fallback: permanent sk-* API keys are stored in mcp_api_keys, not mcp_user_sessions
+    if (token.startsWith('sk-')) {
+      const email = await this.db.resolveApiKey(token);
+      if (email) {
+        writeSharedSession(email, email);
+        await this.db.storeSession(email, email);
+        return this.normalizeUser(email);
+      }
+    }
+
+    return null;
   }
 
   isAuthenticatedSessionUser(identifier: string): boolean {
