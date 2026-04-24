@@ -432,7 +432,7 @@ async function handleToolCall(
   ]);
 
   if (!PUBLIC_TOOLS.has(toolName)) {
-    if (!userDetectionService.isAuthenticated()) {
+    if (!(await userDetectionService.isAuthenticatedAsync())) {
       return {
         content: [{
           type: 'text',

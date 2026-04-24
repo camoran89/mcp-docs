@@ -49,6 +49,7 @@ export class UserDetectionService {
 
   /**
    * Resolve user email from a Bearer JWT token (same HS256 tokens the Python MCPs issue).
+   * Sync — only handles JWT. For sk-* permanent API keys use resolveUserFromBearerAsync.
    */
   resolveUserFromBearerToken(authorization: string | null): string | null {
     if (!authorization || !authorization.startsWith('Bearer ') || !SESSION_SECRET) {
@@ -56,6 +57,8 @@ export class UserDetectionService {
     }
     const token = authorization.slice(7).trim();
     if (!token) return null;
+    // sk-* keys require DB lookup — skip here
+    if (token.startsWith('sk-')) return null;
 
     try {
       const parts = token.split('.');
@@ -157,10 +160,21 @@ export class UserDetectionService {
    *                  and any write action that requires exact caller identity.
    */
   async resolveUserForRequest(toolArgs: Record<string, any>, strict: boolean = false): Promise<string> {
-    // 1. Bearer token
-    const bearerUser = this.resolveUserFromBearerToken(this._currentAuthHeader);
+    // 1. Bearer token — JWT (sync) or permanent API key sk-* (async via DB)
+    const authorization = this._currentAuthHeader;
+    const bearerUser = this.resolveUserFromBearerToken(authorization);
     if (bearerUser && !GENERIC_USERS.has(this.normalizeUser(bearerUser))) {
       return this.normalizeUser(bearerUser);
+    }
+    // sk-* permanent API key lookup
+    if (authorization?.startsWith('Bearer ')) {
+      const token = authorization.slice(7).trim();
+      if (token.startsWith('sk-')) {
+        const apiEmail = await this.db.resolveApiKey(token);
+        if (apiEmail && !GENERIC_USERS.has(this.normalizeUser(apiEmail))) {
+          return this.normalizeUser(apiEmail);
+        }
+      }
     }
 
     // 2. toolArgs.user param — only valid for strict actions if it matches
@@ -197,6 +211,24 @@ export class UserDetectionService {
   isAuthenticated(): boolean {
     const user = this.getCurrentUser();
     return !GENERIC_USERS.has(user) && user !== 'unknown';
+  }
+
+  /**
+   * Async variant that also resolves permanent API keys (sk-*).
+   */
+  async isAuthenticatedAsync(): Promise<boolean> {
+    // 1. Sync check first (JWT + session file)
+    if (this.isAuthenticated()) return true;
+    // 2. sk-* permanent API key lookup
+    const authorization = this._currentAuthHeader;
+    if (authorization?.startsWith('Bearer ')) {
+      const token = authorization.slice(7).trim();
+      if (token.startsWith('sk-')) {
+        const email = await this.db.resolveApiKey(token);
+        if (email && !GENERIC_USERS.has(this.normalizeUser(email))) return true;
+      }
+    }
+    return false;
   }
 
   /**

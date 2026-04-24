@@ -65,6 +65,48 @@ UPDATE mcp_user_sessions SET logout = 1
 WHERE logout = 0 AND created_at < NOW() - INTERVAL '30 days'
 `;
 
+// ---------------------------------------------------------------------------
+// API Keys — permanent keys per user (never expire unless revoked)
+// ---------------------------------------------------------------------------
+
+export const CREATE_API_KEYS_TABLE = `
+CREATE TABLE IF NOT EXISTS mcp_api_keys (
+    id           UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    email        VARCHAR(255) NOT NULL UNIQUE,
+    display_name VARCHAR(255),
+    api_key      VARCHAR(128) NOT NULL UNIQUE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_used_at TIMESTAMPTZ,
+    is_active    BOOLEAN NOT NULL DEFAULT TRUE
+);
+`;
+
+export const CREATE_INDEX_API_KEYS_EMAIL = `
+CREATE INDEX IF NOT EXISTS idx_api_keys_email ON mcp_api_keys(email);
+`;
+
+export const CREATE_INDEX_API_KEYS_KEY = `
+CREATE INDEX IF NOT EXISTS idx_api_keys_key ON mcp_api_keys(api_key);
+`;
+
+export const GET_API_KEY_BY_EMAIL = `
+SELECT api_key FROM mcp_api_keys WHERE email = $1 AND is_active = TRUE
+`;
+
+export const UPSERT_API_KEY = `
+INSERT INTO mcp_api_keys (email, display_name, api_key)
+VALUES ($1, $2, $3)
+ON CONFLICT (email) DO UPDATE
+    SET display_name = EXCLUDED.display_name, is_active = TRUE
+RETURNING api_key
+`;
+
+export const RESOLVE_API_KEY = `
+UPDATE mcp_api_keys SET last_used_at = NOW()
+WHERE api_key = $1 AND is_active = TRUE
+RETURNING email
+`;
+
 export const CREATE_VALIDATION_REPORTS_TABLE = `
 CREATE TABLE IF NOT EXISTS validation_reports (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

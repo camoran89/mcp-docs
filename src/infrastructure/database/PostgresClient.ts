@@ -137,6 +137,9 @@ export class PostgresClient {
         { name: 'mcp_user_sessions table', query: queries.CREATE_USER_SESSIONS_TABLE },
         { name: 'user sessions email index', query: queries.CREATE_INDEX_USER_SESSIONS_EMAIL },
         { name: 'user sessions token index', query: queries.CREATE_INDEX_USER_SESSIONS_TOKEN },
+        { name: 'mcp_api_keys table', query: queries.CREATE_API_KEYS_TABLE },
+        { name: 'api keys email index', query: queries.CREATE_INDEX_API_KEYS_EMAIL },
+        { name: 'api keys key index', query: queries.CREATE_INDEX_API_KEYS_KEY },
       ];
 
       for (const step of schemaSteps) {
@@ -224,7 +227,41 @@ export class PostgresClient {
       if (client) client.release();
     }
   }
+  async createOrGetApiKey(email: string, displayName: string): Promise<string | null> {
+    if (!this.enabled || !this.pool || !this.connected) return null;
+    let client: PoolClient | null = null;
+    try {
+      client = await this.pool.connect();
+      // Return existing key if present
+      const existing = await client.query<{ api_key: string }>(queries.GET_API_KEY_BY_EMAIL, [email.toLowerCase()]);
+      if (existing.rows[0]) return existing.rows[0].api_key;
+      // Generate new permanent API key: sk-<64 hex chars>
+      const { randomBytes } = await import('crypto');
+      const apiKey = 'sk-' + randomBytes(32).toString('hex');
+      const result = await client.query<{ api_key: string }>(queries.UPSERT_API_KEY, [email.toLowerCase(), displayName, apiKey]);
+      return result.rows[0]?.api_key ?? apiKey;
+    } catch (error) {
+      console.warn('\u26a0\ufe0f  PostgreSQL createOrGetApiKey failed:', error);
+      return null;
+    } finally {
+      if (client) client.release();
+    }
+  }
 
+  async resolveApiKey(token: string): Promise<string | null> {
+    if (!this.enabled || !this.pool || !this.connected) return null;
+    let client: PoolClient | null = null;
+    try {
+      client = await this.pool.connect();
+      const result = await client.query<{ email: string }>(queries.RESOLVE_API_KEY, [token]);
+      return result.rows[0]?.email ?? null;
+    } catch (error) {
+      console.warn('\u26a0\ufe0f  PostgreSQL resolveApiKey failed:', error);
+      return null;
+    } finally {
+      if (client) client.release();
+    }
+  }
   /**
    * Insert validation report into database
    * Enhanced error handling and metrics following mcp-create-projects patterns
