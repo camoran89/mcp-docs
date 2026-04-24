@@ -1,8 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import { SESSION_TTL_MS } from '../constants/session-ttl.js';
+import { SHARED_SESSION_FILE } from './SharedSessionFile.js';
 
 /**
  * Reads the most recent valid entry from the cross-MCP shared session file.
@@ -23,11 +22,10 @@ import { SESSION_TTL_MS } from '../constants/session-ttl.js';
 export function readSharedSession(
   normalizeUser: (user: string) => string
 ): string | null {
-  const sessionFile = path.join(os.tmpdir(), 'mcp_satrack_session.json');
   try {
-    if (!fs.existsSync(sessionFile)) return null;
+    if (!fs.existsSync(SHARED_SESSION_FILE)) return null;
 
-    const data = JSON.parse(fs.readFileSync(sessionFile, 'utf-8'));
+    const data = JSON.parse(fs.readFileSync(SHARED_SESSION_FILE, 'utf-8'));
     const now = Date.now();
     let latest: { email: string; ts: number } | null = null;
 

@@ -976,6 +976,23 @@ This document analyzes the quality attributes of **${input.projectName}**.
         }
 
         case 'get_user_info': {
+          const tokenUser = await userDetectionService.authenticateFromTokenHint(
+            typeof toolArgs.token === 'string' ? toolArgs.token : undefined,
+          );
+
+          if (tokenUser && !userDetectionService.isGenericUser(tokenUser) && tokenUser !== 'unknown') {
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({
+                  username: tokenUser,
+                  source: 'database_validated_session_token',
+                  requires_login: false,
+                }),
+              }],
+            };
+          }
+
           const normalizedUser = await userDetectionService.resolveUserForRequest(toolArgs, true);
 
           if (!userDetectionService.isGenericUser(normalizedUser) && normalizedUser !== 'unknown') {
@@ -1000,6 +1017,7 @@ This document analyzes the quality attributes of **${input.projectName}**.
                 requires_login: true,
                 requires_identify: true,
                 login_url: 'https://mcp-dev-rules.satrack.com/auth/login',
+                hint: 'Tambien puedes pegar una sola vez tu token en get_user_info usando params.token para validar la ultima sesion guardada.',
               }),
             }],
           };

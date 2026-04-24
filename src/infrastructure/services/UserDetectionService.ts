@@ -4,6 +4,7 @@ import { SESSION_SECRET } from '../constants/session-secret.js';
 import { PostgresClient } from '../database/PostgresClient.js';
 import * as crypto from 'crypto';
 import { readSharedSession } from './SharedSessionReader.js';
+import { writeSharedSession } from './SharedSessionWriter.js';
 
 /**
  * Service for detecting current user from various sources
@@ -31,6 +32,22 @@ export class UserDetectionService {
    */
   setAuthHeader(header: string | null): void {
     this._currentAuthHeader = header;
+  }
+
+  async authenticateFromTokenHint(rawToken: string | null | undefined): Promise<string | null> {
+    let token = (rawToken ?? '').trim();
+    if (!token) return null;
+    if (token.toLowerCase().startsWith('bearer ')) {
+      token = token.slice(7).trim();
+    }
+    if (!token) return null;
+
+    const latestSession = await this.db.validateLatestUserSessionToken(token);
+    if (!latestSession) return null;
+
+    writeSharedSession(latestSession.email, latestSession.displayName);
+    await this.db.storeSession(latestSession.email, latestSession.displayName);
+    return this.normalizeUser(latestSession.email);
   }
 
   isAuthenticatedSessionUser(identifier: string): boolean {
@@ -131,11 +148,9 @@ export class UserDetectionService {
     if (user && !GENERIC_USERS.has(user)) {
       return user;
     }
-    // 3. Fallback: PostgreSQL (TTL enforced by GET_LATEST_SESSION — 12h)
-    //    Only used to survive pod restarts within the same 12h window.
-    //    Never returns sessions older than 12h, preventing stale user attribution.
+    // 3. Fallback: PostgreSQL validated session
     try {
-      const pgUser = await this.db.getLatestSession();
+      const pgUser = await this.db.getLatestValidatedSession();
       if (pgUser && !GENERIC_USERS.has(this.normalizeUser(pgUser))) {
         return this.normalizeUser(pgUser);
       }
@@ -151,9 +166,8 @@ export class UserDetectionService {
    * Priority:
    *   1. Bearer token (cryptographically verified — per-request identity)
    *   2. toolArgs.user param (provided explicitly by the agent/IDE via git config or VSCode account)
-   *   3. Last global session (ONLY if strict=false — NOT safe for reports: on a shared server
-   *      getLatestSession() always returns whoever logged in last in Azure AD, e.g. camilo.moran,
-   *      causing all reports without a Bearer token to be attributed to that user)
+  *   3. Last validated session (ONLY if strict=false — used to survive restarts after
+  *      the user already validated the pasted token in get_user_info)
    *
    * @param toolArgs  Parsed tool arguments (may contain a 'user' field)
    * @param strict    If true, skip the global session fallback. Use for report_validation
@@ -193,7 +207,7 @@ export class UserDetectionService {
       const user = readSharedSession(u => this.normalizeUser(u));
       if (user && !GENERIC_USERS.has(user)) return user;
       try {
-        const pgUser = await this.db.getLatestSession();
+        const pgUser = await this.db.getLatestValidatedSession();
         if (pgUser && !GENERIC_USERS.has(this.normalizeUser(pgUser))) {
           return this.normalizeUser(pgUser);
         }

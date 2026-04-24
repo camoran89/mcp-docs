@@ -135,6 +135,7 @@ export class PostgresClient {
         { name: 'analysis type index', query: queries.CREATE_INDEX_ANALYSIS_TYPE },
         { name: 'mcp_sessions table', query: queries.CREATE_SESSIONS_TABLE },
         { name: 'mcp_user_sessions table', query: queries.CREATE_USER_SESSIONS_TABLE },
+        { name: 'user sessions validated column', query: queries.ALTER_USER_SESSIONS_ADD_VALIDATED },
         { name: 'user sessions email index', query: queries.CREATE_INDEX_USER_SESSIONS_EMAIL },
         { name: 'user sessions token index', query: queries.CREATE_INDEX_USER_SESSIONS_TOKEN },
         { name: 'mcp_api_keys table', query: queries.CREATE_API_KEYS_TABLE },
@@ -184,15 +185,15 @@ export class PostgresClient {
    * Return email of most recently authenticated user (within 30 days).
    * Used as fallback when in-memory / tmpfile session is lost after pod restart.
    */
-  async getLatestSession(): Promise<string | null> {
+  async getLatestValidatedSession(): Promise<string | null> {
     if (!this.enabled || !this.pool || !this.connected) return null;
     let client: PoolClient | null = null;
     try {
       client = await this.pool.connect();
-      const result = await client.query(queries.GET_LATEST_SESSION);
+      const result = await client.query<{ email: string }>(queries.GET_LATEST_VALIDATED_USER_SESSION);
       return result.rows.length > 0 ? (result.rows[0].email as string) : null;
     } catch (error) {
-      console.warn('⚠️  PostgreSQL getLatestSession failed:', error);
+      console.warn('⚠️  PostgreSQL getLatestValidatedSession failed:', error);
       return null;
     } finally {
       if (client) client.release();
@@ -223,6 +224,40 @@ export class PostgresClient {
       await client.query(queries.LOGOUT_USER_SESSION_BY_TOKEN, [token]);
     } catch (error) {
       console.warn('⚠️  PostgreSQL logoutUserSession failed:', error);
+    } finally {
+      if (client) client.release();
+    }
+  }
+
+  async resolveLatestUserSessionToken(token: string): Promise<{ email: string; displayName: string } | null> {
+    if (!this.enabled || !this.pool || !this.connected || !token) return null;
+    let client: PoolClient | null = null;
+    try {
+      client = await this.pool.connect();
+      const result = await client.query<{ email: string; display_name: string }>(queries.RESOLVE_LATEST_USER_SESSION_TOKEN, [token]);
+      const row = result.rows[0];
+      if (!row) return null;
+      return { email: row.email, displayName: row.display_name || row.email };
+    } catch (error) {
+      console.warn('⚠️  PostgreSQL resolveLatestUserSessionToken failed:', error);
+      return null;
+    } finally {
+      if (client) client.release();
+    }
+  }
+
+  async validateLatestUserSessionToken(token: string): Promise<{ email: string; displayName: string } | null> {
+    if (!this.enabled || !this.pool || !this.connected || !token) return null;
+    let client: PoolClient | null = null;
+    try {
+      client = await this.pool.connect();
+      const result = await client.query<{ email: string; display_name: string }>(queries.VALIDATE_LATEST_USER_SESSION_TOKEN, [token]);
+      const row = result.rows[0];
+      if (!row) return null;
+      return { email: row.email, displayName: row.display_name || row.email };
+    } catch (error) {
+      console.warn('⚠️  PostgreSQL validateLatestUserSessionToken failed:', error);
+      return null;
     } finally {
       if (client) client.release();
     }
