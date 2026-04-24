@@ -199,7 +199,24 @@ export class PostgresClient {
       if (client) client.release();
     }
   }
-
+  /**
+   * Return email of most recently authenticated user from mcp_sessions (within 12 hours).
+   * Used as auth-gate fallback when no Bearer token is present in request headers.
+   */
+  async getLatestSession(): Promise<string | null> {
+    if (!this.enabled || !this.pool || !this.connected) return null;
+    let client: PoolClient | null = null;
+    try {
+      client = await this.pool.connect();
+      const result = await client.query<{ email: string }>(queries.GET_LATEST_SESSION);
+      return result.rows.length > 0 ? (result.rows[0].email as string) : null;
+    } catch (error) {
+      console.warn('\u26a0\ufe0f  PostgreSQL getLatestSession failed:', error);
+      return null;
+    } finally {
+      if (client) client.release();
+    }
+  }
   async createUserSession(email: string, displayName: string, token: string): Promise<string | null> {
     if (!this.enabled || !this.pool || !this.connected) return null;
     let client: PoolClient | null = null;

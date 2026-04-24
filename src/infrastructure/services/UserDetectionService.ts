@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 import { GENERIC_USERS } from '../constants/generic-users.js';
 import { PostgresClient } from '../database/PostgresClient.js';
 import { readSharedSession } from './SharedSessionReader.js';
-import { writeSharedSession } from './SharedSessionWriter.js';
 
 /**
  * Service for detecting current user from various sources
@@ -42,7 +41,6 @@ export class UserDetectionService {
 
     const latestSession = await this.db.validateLatestUserSessionToken(token);
     if (latestSession) {
-      writeSharedSession(latestSession.email, latestSession.displayName);
       await this.db.storeSession(latestSession.email, latestSession.displayName);
       return this.normalizeUser(latestSession.email);
     }
@@ -51,7 +49,6 @@ export class UserDetectionService {
     if (token.startsWith('sk-')) {
       const email = await this.db.resolveApiKey(token);
       if (email) {
-        writeSharedSession(email, email);
         await this.db.storeSession(email, email);
         return this.normalizeUser(email);
       }
@@ -116,8 +113,15 @@ export class UserDetectionService {
     void strict;
 
     const authorization = this._currentAuthHeader;
+    // Accept both "Bearer sk-..." and bare "sk-..." in Authorization header
+    let rawToken = '';
     if (authorization?.startsWith('Bearer ')) {
-      const token = authorization.slice(7).trim();
+      rawToken = authorization.slice(7).trim();
+    } else if (authorization?.startsWith('sk-')) {
+      rawToken = authorization.trim();
+    }
+    if (rawToken) {
+      const token = rawToken;
       if (token.startsWith('sk-')) {
         const apiEmail = await this.db.resolveApiKey(token);
         if (apiEmail && !GENERIC_USERS.has(this.normalizeUser(apiEmail))) {
@@ -126,12 +130,15 @@ export class UserDetectionService {
       } else {
         const latestSession = await this.db.resolveLatestUserSessionToken(token);
         if (latestSession && !GENERIC_USERS.has(this.normalizeUser(latestSession.email))) {
-          writeSharedSession(latestSession.email, latestSession.displayName);
           await this.db.storeSession(latestSession.email, latestSession.displayName);
           return this.normalizeUser(latestSession.email);
         }
       }
     }
+
+    // Fallback: verificar directamente en DB sin persistir en memoria/archivo
+    const dbEmail = await this.db.getLatestSession();
+    if (dbEmail) return this.normalizeUser(dbEmail);
 
     return 'unknown';
   }
