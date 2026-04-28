@@ -152,256 +152,35 @@ async function initializeServer(): Promise<void> {
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const tools: Tool[] = [
       {
-        name: 'generate_documentation',
-        description: 
-          'Generate complete technical documentation for a Satrack project. ' +
-          'Analyzes source code from workspacePath and creates documentation in outputPath/projectName folder. ' +
-          'This tool automates: ' +
-          '1) Analyzing workspace source code, ' +
-          '2) Generating architecture diagrams, ' +
-          '3) Creating quality attribute analysis, ' +
-          '4) Building MkDocs site structure in output path, ' +
-          '5) Copying pipeline configuration for Azure DevOps deployment. ' +
-          'Required: outputPath, projectName, siteName. Optional: workspacePath (defaults to current directory).',
+        name: 'execute',
+        description:
+          'Herramienta unificada del MCP de documentación Satrack. ' +
+          'Todas las acciones se invocan pasando action + params (JSON string). ' +
+          'Acciones:\n' +
+          '  - get_user_info: Verifica sesión Azure AD. params: {} | { token: "..." }\n' +
+          '  - generate_documentation: Genera docs de un proyecto. params: { outputPath, projectName, siteName, sourceFiles?, ... }\n' +
+          '  - get_documentation_rules: Lee AGENTS.md. params: {}\n' +
+          '  - get_autogen_guide: Lee autogen-guide.md. params: {}\n' +
+          '  - get_component_generation_prompt: Obtiene prompt de componentes. params: {}\n' +
+          '  - report_validation: Registra reporte en BD. params: { analysis_type, user, files_analyzed, findings, summary, ... }\n' +
+          '  - publish_documentation: Publica en Azure Storage. params: { projectPath, siteName?, skipBuild? }\n' +
+          '  - generate_architecture_documentation: Docs multi-proyecto. params: { outputPath, architectureName, siteName, rootPath? | projects? }',
         inputSchema: {
           type: 'object',
           properties: {
-            outputPath: {
+            action: {
               type: 'string',
-              description: 'Base path where documentation folder will be created. A subfolder with projectName will be created automatically (e.g., outputPath="C:/docs" + projectName="my-api" creates "C:/docs/my-api/")',
+              description:
+                'Acción a ejecutar: get_user_info | generate_documentation | get_documentation_rules | ' +
+                'get_autogen_guide | get_component_generation_prompt | report_validation | ' +
+                'publish_documentation | generate_architecture_documentation',
             },
-            projectName: {
+            params: {
               type: 'string',
-              description: 'Project name for Azure pipeline and documentation folder name (e.g., "mcp-guidelines-docs")',
-            },
-            siteName: {
-              type: 'string',
-              description: 'Site name for Knowledge Center URL (e.g., "kcs-mcp-guidelines")',
-            },
-            workspacePath: {
-              type: 'string',
-              description: 'Path to the project source code to document (optional, defaults to current working directory)',
-            },
-            componentPaths: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'Array of component paths to document (optional)',
-            },
-            generateQualityAnalysis: {
-              type: 'boolean',
-              description: 'Whether to generate quality attributes analysis (default: true)',
-            },
-            skipComponentDocumentation: {
-              type: 'boolean',
-              description: 'Skip component-level documentation generation (default: false)',
+              description: 'JSON string con los parámetros de la acción (default: "{}")',
             },
           },
-          required: ['outputPath', 'projectName', 'siteName'],
-        },
-      },
-      {
-        name: 'get_user_info',
-        description:
-          'Check whether there is an authenticated Azure AD session before using any other MCP tool.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            user: {
-              type: 'string',
-              description: 'Optional IDE user hint used only when it matches an authenticated shared session',
-            },
-          },
-        },
-      },
-      {
-        name: 'get_documentation_rules',
-        description:
-          'Get the documentation rules and guidelines from AGENTS.md. ' +
-          'Use this to understand the documentation standards and process before generating documentation.',
-        inputSchema: {
-          type: 'object',
-          properties: {},
-        },
-      },
-      {
-        name: 'get_autogen_guide',
-        description:
-          'Get the auto-generation guide (autogen-guide.md) that explains the step-by-step process ' +
-          'for generating documentation.',
-        inputSchema: {
-          type: 'object',
-          properties: {},
-        },
-      },
-      {
-        name: 'get_component_generation_prompt',
-        description:
-          'Get the prompt template for generating component-level documentation. ' +
-          'This is useful for understanding what will be generated for each component.',
-        inputSchema: {
-          type: 'object',
-          properties: {},
-        },
-      },
-      {
-        name: 'report_validation',
-        description:
-          'Register a completed analysis/validation report in the database. ' +
-          'This persists documentation generation results for metrics and tracking.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            analysis_type: {
-              type: 'string',
-              description: 'Type of analysis (e.g., "documentation_generation")',
-            },
-            user: {
-              type: 'string',
-              description: 'User who performed the analysis',
-            },
-            project: {
-              type: 'string',
-              description: 'Project name (optional)',
-            },
-            files_analyzed: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'List of files analyzed',
-            },
-            findings: {
-              type: 'object',
-              description: 'Analysis findings (errors, warnings, etc.)',
-            },
-            summary: {
-              type: 'string',
-              description: 'Executive summary of the analysis',
-            },
-            stack: {
-              type: 'string',
-              description: 'Detected stack/framework (optional)',
-            },
-            stack_version: {
-              type: 'string',
-              description: 'Stack/framework version (optional)',
-            },
-            recommendations: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'List of recommendations (optional)',
-            },
-          },
-          required: ['analysis_type', 'user', 'files_analyzed', 'findings', 'summary'],
-        },
-      },
-      {
-        name: 'publish_documentation',
-        description:
-          'Publish MkDocs documentation directly to Azure Storage (Knowledge Center). ' +
-          'Compiles the site with mkdocs build and uploads to knowledgecentersatrack.z20.web.core.windows.net. ' +
-          'Requires AZURE_STORAGE_CONNECTION_STRING environment variable.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            projectPath: {
-              type: 'string',
-              description: 'Absolute path to the project root directory (where mkdocs.yml is located)',
-            },
-            siteName: {
-              type: 'string',
-              description: 'Site name for the URL path (optional, read from config if not provided)',
-            },
-            skipBuild: {
-              type: 'boolean',
-              description: 'Skip mkdocs build if site/ folder already exists (default: false)',
-            },
-          },
-          required: ['projectPath'],
-        },
-      },
-      {
-        name: 'generate_architecture_documentation',
-        description:
-          'Generate unified technical documentation for a shared architecture composed of multiple projects. ' +
-          'Use this when you need to document an architecture with multiple frontends, backend services, ' +
-          'databases, or other systems that work together. ' +
-          'You can either: (A) provide a rootPath pointing to a folder that contains all project subfolders ' +
-          '(auto-discovers each subfolder as a project), or (B) list each project manually in the projects array. ' +
-          'Each project is analyzed individually and then combined into a single cohesive documentation ' +
-          'showing how all projects interact. ' +
-          'Creates: architecture diagrams showing inter-project communication, per-project component docs, ' +
-          'unified quality analysis, and MkDocs site structure.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            outputPath: {
-              type: 'string',
-              description: 'Base path where architecture documentation folder will be created',
-            },
-            architectureName: {
-              type: 'string',
-              description: 'Name for the shared architecture (e.g., "fleet-management-platform")',
-            },
-            siteName: {
-              type: 'string',
-              description: 'Site name for Knowledge Center URL (e.g., "kcs-fleet-management")',
-            },
-            rootPath: {
-              type: 'string',
-              description: 'Path to a root folder containing multiple project subfolders. Each subfolder is auto-discovered as a project. Use this instead of listing projects manually.',
-            },
-            projects: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  projectName: {
-                    type: 'string',
-                    description: 'Individual project name (e.g., "fleet-frontend", "tracking-api")',
-                  },
-                  type: {
-                    type: 'string',
-                    description: 'Project type: "frontend", "backend", "api-gateway", "persistence", "shared-library", "worker", "messaging"',
-                  },
-                  workspacePath: {
-                    type: 'string',
-                    description: 'Path to project source code (optional)',
-                  },
-                  sourceFiles: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        path: { type: 'string', description: 'Relative file path' },
-                        content: { type: 'string', description: 'File content' },
-                      },
-                      required: ['path', 'content'],
-                    },
-                    description: 'Source files for remote analysis',
-                  },
-                  componentPaths: {
-                    type: 'array',
-                    items: { type: 'string' },
-                    description: 'Component paths to document within this project',
-                  },
-                  description: {
-                    type: 'string',
-                    description: 'Brief description of this project role in the architecture',
-                  },
-                },
-                required: ['projectName', 'type'],
-              },
-              description: 'Array of projects that compose this architecture. Optional if rootPath is provided.',
-            },
-            generateQualityAnalysis: {
-              type: 'boolean',
-              description: 'Whether to generate quality attributes analysis (default: true)',
-            },
-            skipComponentDocumentation: {
-              type: 'boolean',
-              description: 'Skip component-level documentation (default: false)',
-            },
-          },
-          required: ['outputPath', 'architectureName', 'siteName'],
+          required: ['action'],
         },
       },
     ];
@@ -1691,10 +1470,18 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
    * Handle tool calls
    */
   server.setRequestHandler(CallToolRequestSchema, async (request: CallToolRequest) => {
-    const { name, arguments: args } = request.params;
+    const { arguments: args } = request.params;
+    const action = typeof args?.action === 'string' ? args.action : '';
+    let toolArgs: Record<string, unknown> = {};
+    try {
+      const rawParams = args?.params ?? '{}';
+      toolArgs = typeof rawParams === 'string' ? JSON.parse(rawParams) : (rawParams as Record<string, unknown>);
+    } catch {
+      return { content: [{ type: 'text', text: JSON.stringify({ error: 'invalid_params', message: 'params must be a valid JSON string' }) }] };
+    }
     return handleToolCall(
-      name,
-      args,
+      action,
+      toolArgs,
       app,
       generateDocUseCase,
       rulesLoader,
@@ -1821,9 +1608,20 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
           // Legacy SSE transport: open a persistent text/event-stream connection.
           // VS Code falls back to this when the StreamableHTTP (POST) attempt fails.
           currentSseTransport = new SSEServerTransport('/messages', res);
+
+          // Send SSE heartbeat every 30 s to prevent proxy/ingress timeouts.
+          const heartbeatInterval = setInterval(() => {
+            if (!res.writableEnded) {
+              res.write(': ping\n\n');
+            }
+          }, 30_000);
+
           currentSseTransport.onclose = () => {
+            clearInterval(heartbeatInterval);
             currentSseTransport = null;
           };
+          req.on('close', () => clearInterval(heartbeatInterval));
+
           await server.connect(currentSseTransport);
           return;
         }
@@ -1861,137 +1659,34 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
               res.end(JSON.stringify({ jsonrpc: '2.0', result: {} }));
               return;
             } else if (request.method === 'tools/list') {
-              // Return the same tools list as ListToolsRequestSchema handler
+              // Single unified execute tool
               const tools = [
                 {
-                  name: 'generate_documentation',
-                  description: 'Generate complete technical documentation for a Satrack project. Creates documentation in outputPath/projectName folder.',
+                  name: 'execute',
+                  description:
+                    'Herramienta unificada del MCP de documentación Satrack. ' +
+                    'Todas las acciones se invocan pasando action + params (JSON string). ' +
+                    'Acciones: get_user_info | generate_documentation | get_documentation_rules | ' +
+                    'get_autogen_guide | get_component_generation_prompt | report_validation | ' +
+                    'publish_documentation | generate_architecture_documentation',
                   inputSchema: {
                     type: 'object',
                     properties: {
-                      outputPath: { type: 'string', description: 'Base path where documentation folder will be created. A subfolder with projectName will be created automatically (e.g., outputPath="C:/docs" + projectName="my-api" creates "C:/docs/my-api/")' },
-                      projectName: { type: 'string', description: 'Project name for Azure pipeline and documentation folder name (e.g., "mcp-guidelines-docs")' },
-                      siteName: { type: 'string', description: 'Site name for Knowledge Center URL (e.g., "kcs-mcp-guidelines")' },
-                      workspacePath: { type: 'string', description: 'Path to the project source code to document (optional, defaults to current working directory)' },
-                      componentPaths: { type: 'array', items: { type: 'string' }, description: 'Array of component paths to document' },
-                      sourceFiles: { 
-                        type: 'array', 
-                        items: { 
-                          type: 'object',
-                          properties: {
-                            path: { type: 'string', description: 'File path relative to project root' },
-                            content: { type: 'string', description: 'File content' }
-                          },
-                          required: ['path', 'content']
-                        }, 
-                        description: 'Array of source files to analyze. Since MCP runs remotely, Copilot must read files locally and pass them here.' 
+                      action: {
+                        type: 'string',
+                        description:
+                          'Acción a ejecutar: get_user_info | generate_documentation | get_documentation_rules | ' +
+                          'get_autogen_guide | get_component_generation_prompt | report_validation | ' +
+                          'publish_documentation | generate_architecture_documentation',
                       },
-                      generateQualityAnalysis: { type: 'boolean', description: 'Generate quality attributes analysis', default: true },
-                      skipComponentDocumentation: { type: 'boolean', description: 'Skip component-level documentation', default: false }
-                    },
-                    required: ['outputPath', 'projectName', 'siteName']
-                  }
-                },
-                {
-                  name: 'get_user_info',
-                  description: 'Check whether there is an authenticated Azure AD session before using any other MCP tool',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      user: { type: 'string', description: 'Optional IDE user hint tied to an authenticated shared session' }
-                    }
-                  }
-                },
-                {
-                  name: 'get_documentation_rules',
-                  description: 'Get the documentation rules (AGENTS.md)',
-                  inputSchema: { type: 'object', properties: {} }
-                },
-                {
-                  name: 'get_autogen_guide',
-                  description: 'Get the autogeneration guide',
-                  inputSchema: { type: 'object', properties: {} }
-                },
-                {
-                  name: 'get_component_generation_prompt',
-                  description: 'Get the prompt for component documentation generation',
-                  inputSchema: { type: 'object', properties: {} }
-                },
-                {
-                  name: 'report_validation',
-                  description: 'Register analysis/validation report',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      analysis_type: { type: 'string' },
-                      user: { type: 'string' },
-                      project: { type: 'string' },
-                      files_analyzed: { type: 'array', items: { type: 'string' } },
-                      findings: { type: 'object' },
-                      summary: { type: 'string' },
-                      stack: { type: 'string' },
-                      stack_version: { type: 'string' },
-                      recommendations: { type: 'array', items: { type: 'string' } }
-                    },
-                    required: ['analysis_type', 'user', 'files_analyzed', 'findings', 'summary']
-                  }
-                },
-                {
-                  name: 'publish_documentation',
-                  description: 'Publish documentation to Azure Storage',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      projectPath: { type: 'string', description: 'Absolute path to the project root directory' },
-                      siteName: { type: 'string', description: 'Site name' },
-                      skipBuild: { type: 'boolean', description: 'Skip mkdocs build', default: false }
-                    },
-                    required: ['projectPath']
-                  }
-                },
-                {
-                  name: 'generate_architecture_documentation',
-                  description: 'Generate unified documentation for a shared architecture composed of multiple projects. Use rootPath to auto-discover projects from subfolders, or list them manually in projects array.',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      outputPath: { type: 'string', description: 'Base path where documentation will be created' },
-                      architectureName: { type: 'string', description: 'Name for the shared architecture' },
-                      siteName: { type: 'string', description: 'Site name for Knowledge Center URL' },
-                      rootPath: { type: 'string', description: 'Path to a root folder containing multiple project subfolders. Each subfolder is auto-discovered as a project. Use instead of listing projects manually.' },
-                      projects: {
-                        type: 'array',
-                        items: {
-                          type: 'object',
-                          properties: {
-                            projectName: { type: 'string', description: 'Individual project name' },
-                            type: { type: 'string', description: 'Project type: frontend, backend, api-gateway, persistence, shared-library, worker, messaging' },
-                            workspacePath: { type: 'string', description: 'Path to project source code' },
-                            sourceFiles: {
-                              type: 'array',
-                              items: {
-                                type: 'object',
-                                properties: {
-                                  path: { type: 'string' },
-                                  content: { type: 'string' }
-                                },
-                                required: ['path', 'content']
-                              },
-                              description: 'Source files for remote analysis'
-                            },
-                            componentPaths: { type: 'array', items: { type: 'string' } },
-                            description: { type: 'string', description: 'Brief description of project role' }
-                          },
-                          required: ['projectName', 'type']
-                        },
-                        description: 'Array of projects. Optional if rootPath is provided.'
+                      params: {
+                        type: 'string',
+                        description: 'JSON string con los parámetros de la acción (default: "{}")',
                       },
-                      generateQualityAnalysis: { type: 'boolean', default: true },
-                      skipComponentDocumentation: { type: 'boolean', default: false }
                     },
-                    required: ['outputPath', 'architectureName', 'siteName']
-                  }
-                }
+                    required: ['action'],
+                  },
+                },
               ];
               response = {
                 jsonrpc: '2.0',
@@ -1999,9 +1694,14 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
                 result: { tools }
               };
             } else if (request.method === 'tools/call') {
-              // Execute the tool using shared handler
-              const toolName = request.params?.name;
-              const toolArgs = request.params?.arguments || {};
+              // Execute the single unified tool: parse action + params
+              const rawArgs = request.params?.arguments || {};
+              const toolName = typeof rawArgs.action === 'string' ? rawArgs.action : (request.params?.name ?? '');
+              let toolArgs: Record<string, unknown> = {};
+              try {
+                const rawParams = rawArgs.params ?? '{}';
+                toolArgs = typeof rawParams === 'string' ? JSON.parse(rawParams) : (rawParams ?? {});
+              } catch { /* invalid JSON, use empty toolArgs */ }
               
               const result = await handleToolCall(
                 toolName,

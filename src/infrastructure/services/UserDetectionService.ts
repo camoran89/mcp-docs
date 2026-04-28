@@ -17,6 +17,10 @@ export class UserDetectionService {
    * Used as fallback when no auth header is present in the request. */
   private _processUser: string | null = null;
 
+  /** Raw token that validated _processUser. Re-checked against DB on every request to
+   * detect logout or session deletion without requiring a new get_user_info call. */
+  private _processToken: string | null = null;
+
   constructor(private readonly db: PostgresClient) {}
 
   /**
@@ -47,6 +51,7 @@ export class UserDetectionService {
     if (latestSession) {
       await this.db.storeSession(latestSession.email, latestSession.displayName);
       this._processUser = this.normalizeUser(latestSession.email);
+      this._processToken = token;
       return this.normalizeUser(latestSession.email);
     }
 
@@ -56,6 +61,7 @@ export class UserDetectionService {
       if (email) {
         await this.db.storeSession(email, email);
         this._processUser = this.normalizeUser(email);
+        this._processToken = token;
         return this.normalizeUser(email);
       }
     }
@@ -142,8 +148,28 @@ export class UserDetectionService {
       }
     }
 
-    // Per-process fallback: set after explicit token authentication (get_user_info)
-    if (this._processUser) return this._processUser;
+    // Per-process fallback: set after explicit token authentication (get_user_info).
+    // Re-validate the stored token against DB to detect logout / session deletion.
+    if (this._processUser && this._processToken) {
+      const token = this._processToken;
+      try {
+        let alive: string | null = null;
+        if (token.startsWith('sk-')) {
+          alive = await this.db.resolveApiKey(token);
+        } else {
+          const row = await this.db.resolveLatestUserSessionToken(token);
+          alive = row?.email ?? null;
+        }
+        if (!alive) {
+          this._processUser = null;
+          this._processToken = null;
+          return 'unknown';
+        }
+      } catch {
+        // DB unreachable: keep cached user to avoid spurious logouts
+      }
+      return this._processUser ?? 'unknown';
+    }
 
     return 'unknown';
   }
