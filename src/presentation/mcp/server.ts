@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 
 // Required for NestJS decorators
 import 'reflect-metadata';
@@ -155,11 +155,19 @@ async function initializeServer(): Promise<void> {
         name: 'execute',
         description:
           'Herramienta unificada del MCP de documentación Satrack. ' +
+          'IMPORTANTE: este MCP corre en un servidor remoto y NO accede al filesystem del usuario. ' +
+          'El cliente (agente IDE) DEBE: ' +
+          '(a) llamar get_documentation_rules para obtener AGENTS.md (fuente de verdad), ' +
+          '(b) leer los archivos del workspace con sus propias herramientas y enviar su contenido en sourceFiles cuando aplique, ' +
+          '(c) tomar la respuesta del MCP como punto de partida y ajustarla a AGENTS.md, ' +
+          '(d) escribir los archivos finales en disco localmente. ' +
           'Todas las acciones se invocan pasando action + params (JSON string). ' +
           'Acciones:\n' +
-          '  - get_user_info: Verifica sesión Azure AD. params: {} | { token: "..." }\n' +
-          '  - generate_documentation: Genera docs de un proyecto. params: { outputPath, projectName, siteName, sourceFiles?, ... }\n' +
-          '  - get_documentation_rules: Lee AGENTS.md. params: {}\n' +
+          '  - get_user_info: Verifica sesión Azure AD. params: {} | { token: "..." } ' +
+          '(token solo para validación puntual; para autenticación permanente coloca el sk-... en mcp.json -> headers.Authorization)\n' +
+          '  - generate_documentation: Devuelve AGENTS.md + plantillas a escribir LOCALMENTE. params: { outputPath, projectName, siteName, sourceFiles?, ... }. ' +
+          'sourceFiles debe contener el contenido (no rutas) leído por el agente.\n' +
+          '  - get_documentation_rules: Lee AGENTS.md del servidor (LLAMAR PRIMERO). params: {}\n' +
           '  - get_autogen_guide: Lee autogen-guide.md. params: {}\n' +
           '  - get_component_generation_prompt: Obtiene prompt de componentes. params: {}\n' +
           '  - report_validation: Registra reporte en BD. params: { analysis_type, user, files_analyzed, findings, summary, ... }\n' +
@@ -680,30 +688,77 @@ This document analyzes the quality attributes of **${input.projectName}**.
 `
           });
 
-          // Format response with file creation instructions
-          let responseText = `# ðŸ“š Documentation Generation - Files to Create\n\n`;
+          // Format response with file creation instructions.
+          //
+          // CRITICAL: this MCP runs as a remote pod and cannot read or write
+          // anything on the user's filesystem. The agent (Copilot in VS Code)
+          // is the one that must:
+          //   1. Read AGENTS.md from this server (block embedded below) and
+          //      treat it as the authoritative spec.
+          //   2. Read the actual workspace files locally with its own tools.
+          //   3. Adjust the templates below so they match the conventions in
+          //      AGENTS.md and the real codebase (do NOT publish boilerplate
+          //      verbatim - it's a starting point).
+          //   4. Write the resulting files to disk locally.
+          let agentsGuide = '';
+          let autogenGuide = '';
+          try {
+            agentsGuide = await rulesLoader.getAgentsGuide();
+          } catch (err) {
+            console.error('[generate_documentation] Could not load AGENTS.md:', err);
+          }
+          try {
+            autogenGuide = await rulesLoader.getAutogenGuide();
+          } catch (err) {
+            console.error('[generate_documentation] Could not load autogen-guide:', err);
+          }
+
+          let responseText = `# Documentation Generation - Local Workflow\n\n`;
           responseText += `**Project**: ${input.projectName}\n`;
           responseText += `**Site Name**: ${input.siteName}\n`;
-          responseText += `**Output Path**: ${basePath}\n`;
+          responseText += `**Output Path (local)**: ${basePath}\n`;
           responseText += `**Knowledge Center URL**: https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/\n\n`;
           responseText += `---\n\n`;
-          responseText += `## âš ï¸ IMPORTANT: Create these files locally\n\n`;
-          responseText += `The MCP server runs remotely and cannot create files on your machine.\n`;
-          responseText += `**You must create the following ${generatedFiles.length} files:**\n\n`;
+          responseText += `## INSTRUCCIONES OBLIGATORIAS PARA EL AGENTE\n\n`;
+          responseText += `Este MCP es un servidor remoto y NO puede acceder al filesystem del usuario.\n`;
+          responseText += `Tienes que ejecutar el flujo localmente con tus propias herramientas:\n\n`;
+          responseText += `1. **Lee AGENTS.md del servidor** (incrustado abajo). Es la fuente de verdad: estructura de carpetas, nombres de archivo, secciones obligatorias, idioma, formato de diagramas, etc.\n`;
+          responseText += `2. **Lee los archivos del workspace** con tus herramientas locales (read_file, file_search, grep_search). NO le pidas al MCP que los lea.\n`;
+          responseText += `3. **Ajusta los archivos plantilla** que aparecen mas abajo para que cumplan AGENTS.md y reflejen el codigo real. Las plantillas son un punto de partida, no el resultado final.\n`;
+          responseText += `4. **Escribe los archivos finales en disco** usando tus herramientas locales (create_file / replace_string_in_file). Las rutas estan relativas a \`${basePath}\`.\n`;
+          responseText += `5. **Valida** ejecutando \`mkdocs serve\` en \`${basePath}\` cuando termines.\n\n`;
+          responseText += `Si algun archivo de plantilla contradice AGENTS.md, gana AGENTS.md.\n\n`;
+          responseText += `---\n\n`;
+          if (agentsGuide) {
+            responseText += `## AGENTS.md (fuente de verdad - aplica estas reglas)\n\n`;
+            responseText += agentsGuide.trim() + `\n\n`;
+            responseText += `---\n\n`;
+          } else {
+            responseText += `## AGENTS.md\n\n`;
+            responseText += `> No se pudo cargar AGENTS.md desde el servidor. Vuelve a intentarlo o llama \`get_documentation_rules\` antes de escribir nada.\n\n`;
+            responseText += `---\n\n`;
+          }
+          if (autogenGuide) {
+            responseText += `## Guia de autogeneracion\n\n`;
+            responseText += autogenGuide.trim() + `\n\n`;
+            responseText += `---\n\n`;
+          }
+          responseText += `## Plantillas (${generatedFiles.length} archivos sugeridos)\n\n`;
+          responseText += `Crealos localmente, ajustando contenido a AGENTS.md y al codigo real:\n\n`;
 
           // List all files with their content
           for (const file of generatedFiles) {
-            responseText += `### ðŸ“„ \`${file.path}\`\n\n`;
+            responseText += `### \`${file.path}\`\n\n`;
             responseText += `\`\`\`yaml\n${file.content}\`\`\`\n\n`;
           }
 
           responseText += `---\n\n`;
-          responseText += `## ðŸ“‹ Next Steps\n\n`;
-          responseText += `1. **Create all files above** in the specified paths\n`;
-          responseText += `2. Navigate to: \`cd ${basePath}\`\n`;
-          responseText += `3. Test locally: \`mkdocs serve\`\n`;
-          responseText += `4. Commit and push to your git repository\n`;
-          responseText += `5. Configure Azure DevOps pipeline for automatic deployment\n`;
+          responseText += `## Siguientes pasos\n\n`;
+          responseText += `1. Crea los archivos anteriores en \`${basePath}\` (ajustados a AGENTS.md).\n`;
+          responseText += `2. \`cd ${basePath}\`\n`;
+          responseText += `3. \`mkdocs serve\` para validar.\n`;
+          responseText += `4. Commit + push al repositorio.\n`;
+          responseText += `5. Configurar el pipeline de Azure DevOps para despliegue.\n`;
 
           return {
             content: [
@@ -810,7 +865,16 @@ This document analyzes the quality attributes of **${input.projectName}**.
                 requires_login: true,
                 requires_identify: true,
                 login_url: 'https://mcp-dev-rules.satrack.com/auth/login',
-                hint: 'Tambien puedes pegar una sola vez tu token en get_user_info usando params.token para validar la ultima sesion guardada.',
+                hint:
+                  'Configuracion permanente (una sola vez): abre el login_url, copia el "sk-..." de la pagina de exito ' +
+                  'y pegalo en tu mcp.json de usuario en "headers": { "Authorization": "Bearer sk-..." }. ' +
+                  'A partir de entonces todas las llamadas autenticaran solas y no tendras que volver a pegar el token. ' +
+                  'El parametro params.token de get_user_info es solo para validacion puntual: NO se persiste entre conversaciones.',
+                setup_example: {
+                  mcp_json: {
+                    headers: { Authorization: 'Bearer sk-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX' },
+                  },
+                },
               }),
             }],
           };
