@@ -808,7 +808,8 @@ Antes de usar los metadatos:
 - Incluir todas las secciones principales
 
 ### Azure Pipelines
-**Archivo:** `pipeline/vars-azure-pipeline.yml`
+
+#### `pipeline/vars-azure-pipeline.yml`
 
 **Estructura requerida:**
 ```yaml
@@ -835,6 +836,59 @@ variables:
   - `SiteName` sugerido: `kcs-predrive-checklist`
 - Extraer del nombre del repositorio o proyecto base
 - Si no se puede inferir, solicitar al usuario explícitamente
+
+#### `pipeline/deployment.yml`
+
+Este archivo define el pipeline completo de CI/CD con dos stages:
+
+**Stage Build:**
+```yaml
+jobs:
+  - job: BuildJob
+    pool:
+      name: Azure Pipelines
+      vmImage: 'ubuntu-latest'
+    steps:
+      - script: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-pip
+          python3 -m pip install mkdocs mkdocs-material
+        displayName: 'Install MkDocs'
+      - script: mkdocs build -f {subdir}/mkdocs.yml
+        displayName: 'Build site'
+      - task: PublishPipelineArtifact@1
+        inputs:
+          targetPath: '$(System.DefaultWorkingDirectory)/{subdir}/site'
+          artifact: 'documentation'
+```
+
+> ⚠️ **Importante:** Cuando el `mkdocs.yml` está en un subdirectorio (no en la raíz del repositorio), usar el flag `-f {subdir}/mkdocs.yml` en el comando `mkdocs build` y ajustar `targetPath` a `$(System.DefaultWorkingDirectory)/{subdir}/site`.
+
+> ⚠️ **Agente:** Usar `pool: { name: Azure Pipelines, vmImage: 'ubuntu-latest' }` (agente hosted de Microsoft). No usar `pool: vmss-agents-ubuntu` ni `pool: { vmImage: 'ubuntu-latest' }` sin el `name`.
+
+> ⚠️ **pip:** El agente hosted ubuntu-latest puede no tener pip disponible como módulo ni como comando. Instalar siempre con `sudo apt-get install -y python3-pip` antes de usar `python3 -m pip`.
+
+**Stage Deploy:**
+```yaml
+jobs:
+  - job: DeployJob
+    steps:
+      - task: DownloadPipelineArtifact@2
+        inputs:
+          artifactName: 'documentation'
+          path: '$(Pipeline.Workspace)/site'
+      - task: AzureCLI@2
+        inputs:
+          azureSubscription: '$(AzureSubscription)'
+          scriptType: 'bash'
+          scriptLocation: 'inlineScript'
+          inlineScript: |
+            az storage blob upload-batch \
+              --account-name $(Storage) \
+              --destination '$web/$(SiteName)' \
+              --source '$(Pipeline.Workspace)/site' \
+              --overwrite true
+```
 
 ---
 

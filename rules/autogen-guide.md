@@ -183,6 +183,13 @@ Este paso te permitirá comprobar visualmente la calidad y completitud de la doc
 
 **Nota:** Si alguno de estos requisitos no se cumple, el agente te solicitará la información faltante antes de continuar con la publicación.
 
+4. **Verificar `pipeline/deployment.yml`:**
+   - El archivo debe existir en `pipeline/deployment.yml`
+   - El stage Build debe usar `pool: { name: Azure Pipelines, vmImage: 'ubuntu-latest' }`
+   - Si el `mkdocs.yml` está en un subdirectorio, usar `mkdocs build -f {subdir}/mkdocs.yml`
+   - Instalar pip con `sudo apt-get install -y python3-pip` antes de usarlo (el agente ubuntu-latest no lo tiene disponible como módulo)
+   - El `targetPath` del artefacto debe apuntar a `$(System.DefaultWorkingDirectory)/{subdir}/site`
+
 ### Publicar el sitio
 
 Una vez verificada la configuración del pipeline, tienes **dos opciones** para publicar la documentación:
