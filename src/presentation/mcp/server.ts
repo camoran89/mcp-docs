@@ -6,6 +6,7 @@ import 'reflect-metadata';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -145,22 +146,10 @@ async function initializeServer(): Promise<void> {
     console.error('⚠️  Initial PostgreSQL connect failed; auth will degrade:', err);
   }
 
-  const server = new Server(
-    {
-      name: 'satrack-docs-generator',
-      version: '1.0.0',
-    },
-    {
-      capabilities: {
-        tools: {},
-      },
-    },
-  );
-
   /**
    * List available tools
    */
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  const listToolsHandler = async (): Promise<{ tools: Tool[] }> => {
     const tools: Tool[] = [
       {
         name: 'execute',
@@ -197,7 +186,7 @@ async function initializeServer(): Promise<void> {
     ];
 
     return { tools };
-  });
+  };
 
 /**
  * Handle tool execution - shared between stdio and HTTP modes
@@ -1494,7 +1483,7 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
   /**
    * Handle tool calls
    */
-  server.setRequestHandler(CallToolRequestSchema, async (request: CallToolRequest) => {
+  const callToolHandler = async (request: CallToolRequest) => {
     const { arguments: args } = request.params;
     const action = typeof args?.action === 'string' ? args.action : '';
     let toolArgs: Record<string, unknown> = {};
@@ -1516,7 +1505,29 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
       azureStorageService,
       mkDocsBuildService
     );
-  });
+  };
+
+  // Factory: builds a fresh MCP Server instance with all handlers attached.
+  // Used both for the long-lived stdio/SSE server and for per-request servers
+  // bound to StreamableHTTPServerTransport (stateless mode).
+  const buildMcpServer = (): Server => {
+    const server = new Server(
+      {
+        name: 'satrack-docs-generator',
+        version: '1.0.0',
+      },
+      {
+        capabilities: {
+          tools: {},
+        },
+      },
+    );
+    server.setRequestHandler(ListToolsRequestSchema, listToolsHandler);
+    server.setRequestHandler(CallToolRequestSchema, callToolHandler);
+    return server;
+  };
+
+  const server = buildMcpServer();
 
   // Start server with appropriate transport
   // In container mode, start HTTP server for health checks alongside MCP server
@@ -1621,7 +1632,78 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
         res.end(JSON.stringify({ ok: true, message: 'Session cleared' }));
         return;
       }
-      
+
+      // Modern Streamable HTTP endpoint for MCP protocol (preferred).
+      // Each POST /mcp creates a fresh server + transport (stateless mode),
+      // so it survives proxy timeouts, multi-replica deployments and concurrent
+      // users without sticky sessions or long-lived SSE streams.
+      if (req.url === '/mcp' || req.url?.startsWith('/mcp?')) {
+        if (req.method === 'POST') {
+          const authHeader = getEffectiveAuthHeader();
+          if (authHeader) {
+            userDetectionService.setAuthHeader(authHeader);
+          }
+
+          let body = '';
+          req.on('data', (chunk) => {
+            body += chunk.toString();
+          });
+          req.on('end', async () => {
+            let parsedBody: unknown = undefined;
+            if (body.trim().length > 0) {
+              try {
+                parsedBody = JSON.parse(body);
+              } catch {
+                if (!res.headersSent) {
+                  res.writeHead(400, { 'Content-Type': 'application/json' });
+                  res.end(JSON.stringify({
+                    jsonrpc: '2.0',
+                    error: { code: -32700, message: 'Parse error' },
+                    id: null,
+                  }));
+                }
+                return;
+              }
+            }
+
+            const requestServer = buildMcpServer();
+            const transport = new StreamableHTTPServerTransport({
+              sessionIdGenerator: undefined,
+            });
+
+            try {
+              await requestServer.connect(transport);
+              await transport.handleRequest(req, res, parsedBody);
+              res.on('close', () => {
+                void transport.close().catch(() => undefined);
+                void requestServer.close().catch(() => undefined);
+              });
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              console.error(`Streamable HTTP transport error: ${message}`);
+              if (!res.headersSent) {
+                res.writeHead(500, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({
+                  jsonrpc: '2.0',
+                  error: { code: -32603, message: 'Internal server error' },
+                  id: null,
+                }));
+              }
+            }
+          });
+          return;
+        }
+
+        // GET / DELETE not used in stateless mode
+        res.writeHead(405, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          jsonrpc: '2.0',
+          error: { code: -32000, message: 'Method not allowed.' },
+          id: null,
+        }));
+        return;
+      }
+
       // SSE endpoint for MCP protocol
       if (req.url === '/sse') {
         if (req.method === 'GET') {
@@ -1813,6 +1895,7 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
         endpoints: {
           health: '/health',
           healthz: '/healthz',
+          mcp: '/mcp',
           sse: '/sse',
           messages: '/messages'
         }
@@ -1821,11 +1904,12 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
 
     httpServer.listen(port, host, () => {
       console.error(`Satrack Documentation Generator MCP Server running on http://${host}:${port}`);
-      console.error(`SSE endpoint: http://${host}:${port}/sse`);
+      console.error(`Streamable HTTP endpoint: http://${host}:${port}/mcp`);
+      console.error(`SSE endpoint (legacy): http://${host}:${port}/sse`);
       console.error(`Health check: http://${host}:${port}/health`);
     });
 
-    console.error('Container mode: SSE transport ready for MCP connections');
+    console.error('Container mode: Streamable HTTP + legacy SSE transports ready for MCP connections');
 
   } else {
     // Local development mode - use stdio transport
