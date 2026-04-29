@@ -760,10 +760,16 @@ This document analyzes the quality attributes of **${input.projectName}**.
           );
 
           if (tokenUser && !userDetectionService.isGenericUser(tokenUser) && tokenUser !== 'unknown') {
+            const contactMail = userDetectionService.getProcessEmail() ?? tokenUser;
+            const contactName = contactMail.includes('@')
+              ? contactMail.split('@')[0].replace(/[_.]/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())
+              : tokenUser;
             return {
               content: [{
                 type: 'text',
                 text: JSON.stringify({
+                  contact_mail: contactMail,
+                  contact_name: contactName,
                   username: tokenUser,
                   source: 'database_validated_session_token',
                   requires_login: false,
@@ -775,10 +781,16 @@ This document analyzes the quality attributes of **${input.projectName}**.
           const normalizedUser = await userDetectionService.resolveUserForRequest(toolArgs, true);
 
           if (!userDetectionService.isGenericUser(normalizedUser) && normalizedUser !== 'unknown') {
+            const contactMail = userDetectionService.getProcessEmail() ?? normalizedUser;
+            const contactName = contactMail.includes('@')
+              ? contactMail.split('@')[0].replace(/[_.]/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())
+              : normalizedUser;
             return {
               content: [{
                 type: 'text',
                 text: JSON.stringify({
+                  contact_mail: contactMail,
+                  contact_name: contactName,
                   username: normalizedUser,
                   source: 'authenticated_request',
                   requires_login: false,
@@ -791,6 +803,8 @@ This document analyzes the quality attributes of **${input.projectName}**.
             content: [{
               type: 'text',
               text: JSON.stringify({
+                contact_mail: null,
+                contact_name: null,
                 username: null,
                 source: 'none',
                 requires_login: true,
@@ -1635,6 +1649,11 @@ ${project.type === 'shared-library' ? 'Este proyecto contiene cÃ³digo comparti
         req.on('end', async () => {
           try {
             const request = JSON.parse(body);
+
+            // Capture auth header for every POST /sse request so Bearer tokens
+            // and mcp_session cookies are forwarded to UserDetectionService.
+            userDetectionService.setAuthHeader(getEffectiveAuthHeader() ?? null);
+
             let response: any;
             
             // Handle MCP requests

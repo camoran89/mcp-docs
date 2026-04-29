@@ -21,6 +21,9 @@ export class UserDetectionService {
    * detect logout or session deletion without requiring a new get_user_info call. */
   private _processToken: string | null = null;
 
+  /** Full email address of the process-level authenticated user (set alongside _processUser). */
+  private _processEmail: string | null = null;
+
   constructor(private readonly db: PostgresClient) {}
 
   /**
@@ -52,6 +55,7 @@ export class UserDetectionService {
       await this.db.storeSession(latestSession.email, latestSession.displayName);
       this._processUser = this.normalizeUser(latestSession.email);
       this._processToken = token;
+      this._processEmail = latestSession.email;
       return this.normalizeUser(latestSession.email);
     }
 
@@ -62,6 +66,7 @@ export class UserDetectionService {
         await this.db.storeSession(email, email);
         this._processUser = this.normalizeUser(email);
         this._processToken = token;
+        this._processEmail = email;
         return this.normalizeUser(email);
       }
     }
@@ -163,6 +168,7 @@ export class UserDetectionService {
         if (!alive) {
           this._processUser = null;
           this._processToken = null;
+          this._processEmail = null;
           return 'unknown';
         }
       } catch {
@@ -195,6 +201,11 @@ export class UserDetectionService {
    */
   isGenericUser(user: string): boolean {
     return GENERIC_USERS.has(this.normalizeUser(user));
+  }
+
+  /** Returns the full email of the process-level authenticated user, or null. */
+  getProcessEmail(): string | null {
+    return this._processEmail;
   }
 
   /**

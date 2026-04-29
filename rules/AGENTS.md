@@ -1,5 +1,27 @@
 # Instrucciones para Crear la Documentación
 
+---
+
+## PASO 0 (AUTENTICACIÓN) — ⚠️ OBLIGATORIO ANTES DE CUALQUIER ACCIÓN ⚠️
+
+Antes de ejecutar cualquier acción de este MCP, verifica que tienes una sesión válida:
+
+```
+@mcp execute action="get_user_info" params='{}'
+```
+
+- `get_user_info` es la **única acción permitida antes del login**. Cualquier otra ejecución quedará bloqueada hasta que exista sesión activa.
+- Si retorna `requires_login: true` → el usuario debe autenticarse en:
+  `https://mcp-dev-rules.satrack.com/auth/login`
+  (ingresa correo y contraseña @satrack.com — autentica vía Azure AD, **nunca en el chat**)
+- Si retorna `requires_login: false` → continúa con el flujo normal.
+- Para autenticarte con token de API (alternativa sin browser):
+  ```
+  @mcp execute action="get_user_info" params='{"token": "sk-..."}'
+  ```
+
+---
+
 ## Reglas Generales
 
 ### Propósito del Proyecto
