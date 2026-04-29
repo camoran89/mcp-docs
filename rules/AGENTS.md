@@ -807,6 +807,28 @@ Antes de usar los metadatos:
 - Mantener estructura lógica de navegación
 - Incluir todas las secciones principales
 
+#### Configuración requerida para diagramas Mermaid
+
+Para que los bloques ` ```mermaid ``` ` se rendericen correctamente en MkDocs Material, el `mkdocs.yml` **debe** incluir:
+
+1. **`extra_javascript`** con la CDN de Mermaid:
+```yaml
+extra_javascript:
+  - https://unpkg.com/mermaid@10/dist/mermaid.min.js
+```
+
+2. **`pymdownx.superfences`** con `custom_fences` para la clase `mermaid`:
+```yaml
+markdown_extensions:
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+```
+
+> ⚠️ **Error común:** Configurar `pymdownx.superfences` sin `custom_fences` hace que los diagramas se muestren como bloques de código plano en lugar de renderizarse visualmente. Siempre incluir ambas configuraciones juntas.
+
 ### Azure Pipelines
 
 #### `pipeline/vars-azure-pipeline.yml`
