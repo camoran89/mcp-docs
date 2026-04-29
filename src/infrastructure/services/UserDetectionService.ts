@@ -50,6 +50,15 @@ export class UserDetectionService {
     }
     if (!token) return null;
 
+    // Ensure the pool is alive. Safe no-op if already connected; recovers
+    // from a cold start or a previously failed/closed connection.
+    try {
+      await this.db.connect();
+    } catch {
+      // connect() already logs internally; fall through and let the queries
+      // return null so the caller surfaces requires_login.
+    }
+
     const latestSession = await this.db.validateLatestUserSessionToken(token);
     if (latestSession) {
       await this.db.storeSession(latestSession.email, latestSession.displayName);

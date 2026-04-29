@@ -134,6 +134,17 @@ async function initializeServer(): Promise<void> {
   const postgresClient = app.get(PostgresClient);
   const azureStorageService = app.get(AzureStorageService);
   const mkDocsBuildService = app.get(MkDocsBuildService);
+
+  // Eagerly connect to PostgreSQL so authentication paths (get_user_info,
+  // resolveApiKey, validateLatestUserSessionToken) work on the first request.
+  // Without this the pool stays null until the first report_validation call,
+  // causing every prior auth attempt to fail silently with source: "none".
+  try {
+    await postgresClient.connect();
+  } catch (err) {
+    console.error('⚠️  Initial PostgreSQL connect failed; auth will degrade:', err);
+  }
+
   const server = new Server(
     {
       name: 'satrack-docs-generator',
