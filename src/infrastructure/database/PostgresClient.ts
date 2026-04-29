@@ -51,6 +51,13 @@ export class PostgresClient {
           query_timeout: 30000,
         });
 
+        // Prevent unhandled 'error' events from crashing the process when
+        // an idle client loses its connection (e.g. ECONNRESET / network blip).
+        this.pool.on('error', (err) => {
+          console.error('⚠️  pg pool idle client error (non-fatal):', err.message);
+          this.connected = false;
+        });
+
         // Test connection with timeout
         const client = await this.pool.connect();
         try {
