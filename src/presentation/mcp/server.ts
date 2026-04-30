@@ -369,13 +369,10 @@ async function handleToolCall(
           // Generate all documentation files content
           const generatedFiles: Array<{ path: string; content: string }> = [];
 
-          // 1. Pipeline files
+          // 1. Pipeline files — aligned with base repo structure (facc6be1)
           generatedFiles.push({
             path: `${basePath}/pipeline/vars-azure-pipeline.yml`,
-            content: `# Azure Pipeline Variables
-# Configuration for Knowledge Center deployment
-
-variables:
+            content: `variables:
   ProjectName: '${input.projectName}'
   SiteName: '${input.siteName}'
   Storage: 'knowledgecentersatrack'
@@ -384,307 +381,338 @@ variables:
           });
 
           generatedFiles.push({
-            path: `${basePath}/pipeline/pipeline.yml`,
-            content: `# Main pipeline configuration
-name: $(Date:yyyyMMdd)$(Rev:.r)
-
-trigger:
-  branches:
-    include:
-      - main
-      - master
-
-resources:
-  - repo: self
-
-extends:
-  template: deployment.yml
-`
-          });
-
-          generatedFiles.push({
-            path: `${basePath}/pipeline/deployment.yml`,
-            content: `# Deployment configuration for Knowledge Center
-trigger:
-  branches:
-    include:
-      - main
-      - master
-
-pool:
-  vmImage: 'ubuntu-latest'
+            path: `${basePath}/pipeline/main-azure-pipelines_as_code.yml`,
+            content: `trigger:
+- master
 
 variables:
-  - template: vars-azure-pipeline.yml
+- template: vars-azure-pipeline.yml
 
-stages:
-  - stage: Build
-    displayName: 'Build MkDocs Site'
-    jobs:
-      - job: BuildJob
-        displayName: 'Build Documentation'
-        steps:
-          - task: UsePythonVersion@0
-            inputs:
-              versionSpec: '3.x'
-              addToPath: true
-            displayName: 'Use Python 3.x'
+stages: 
 
-          - script: |
-              pip install mkdocs mkdocs-material
-            displayName: 'Install MkDocs'
-
-          - script: |
-              mkdocs build
-            displayName: 'Build MkDocs site'
-
-          - task: PublishPipelineArtifact@1
-            inputs:
-              targetPath: '\$(System.DefaultWorkingDirectory)/site'
-              artifact: 'documentation'
-              publishLocation: 'pipeline'
-            displayName: 'Publish documentation artifact'
-
-  - stage: Deploy
-    displayName: 'Deploy to Knowledge Center'
-    dependsOn: Build
-    condition: succeeded()
-    jobs:
-      - deployment: DeployJob
-        displayName: 'Deploy to Azure Storage'
-        environment: 'knowledge-center'
-        strategy:
-          runOnce:
-            deploy:
-              steps:
-                - task: DownloadPipelineArtifact@2
-                  inputs:
-                    artifactName: 'documentation'
-                    path: '\$(Pipeline.Workspace)/site'
-                  displayName: 'Download documentation artifact'
-
-                - task: AzureCLI@2
-                  inputs:
-                    azureSubscription: '\$(AzureSubscription)'
-                    scriptType: 'bash'
-                    scriptLocation: 'inlineScript'
-                    inlineScript: |
-                      az storage blob upload-batch \\
-                        --account-name \$(Storage) \\
-                        --destination '\\$web/\$(SiteName)' \\
-                        --source '\$(Pipeline.Workspace)/site' \\
-                        --overwrite true
-                  displayName: 'Upload to Azure Storage'
+- stage:
+  displayName: Building MkDoc Site  
+  jobs:
+  - job:
+    pool:
+     name: 'Azure Pipelines'
+     vmImage: 'windows-latest'
+    steps:
+    - template: 'template-mkdocs-pipeline_build.yml'
 `
           });
 
-          // 2. MkDocs configuration
+          generatedFiles.push({
+            path: `${basePath}/pipeline/template-mkdocs-pipeline_build.yml`,
+            content: `steps:
+
+- script: |
+   pip install mkdocs
+   pip install mkdocs-material
+  displayName: 'Install MkDocs on the agent'
+
+- bash: |
+   echo "
+   
+   theme: 
+     name: material
+     palette:
+       primary: indigo
+       accent: yellow    
+     icon:
+       logo: material/radar
+     language: es" >>mkdocs.yml
+   cat mkdocs.yml
+  displayName: 'Add theme options'
+
+- script: 'mkdocs build'
+  displayName: 'Build MkDocs Site'
+
+- task: AzureCLI@2
+  displayName: 'Publish to Azure Storage'
+  inputs:
+    azureSubscription: '\$(AzureSubscription)'
+    scriptType: 'bash'
+    scriptLocation: 'inlineScript'
+    inlineScript: |
+      az storage blob upload-batch \\
+      --account-name '\$(Storage)' \\
+      --auth-mode login \\
+      --destination '\$web/\$(SiteName)' \\
+      --source site \\
+      --overwrite true
+`
+          });
+
+          // 2. MkDocs configuration — minimal structure aligned with base repo
           generatedFiles.push({
             path: `${basePath}/mkdocs.yml`,
-            content: `site_name: ${input.projectName}
-site_url: https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/
-site_description: Technical documentation for ${input.projectName}
-site_author: Satrack
-
-theme:
-  name: material
-  language: es
-  palette:
-    - scheme: default
-      primary: blue
-      accent: light blue
-      toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
-    - scheme: slate
-      primary: blue
-      accent: light blue
-      toggle:
-        icon: material/brightness-4
-        name: Switch to light mode
-  features:
-    - navigation.tabs
-    - navigation.sections
-    - navigation.expand
-    - search.highlight
-    - content.code.copy
-
-markdown_extensions:
-  - pymdownx.highlight
-  - pymdownx.superfences
-  - admonition
-  - tables
-  - toc:
-      permalink: true
-
+            content: `theme:
+  name: 'material'
+site_name: ${input.projectName}
 nav:
-  - Home: index.md
-  - Architecture:
-    - Overview: architecture/overview.md
-    - Diagrams: architecture/diagrams.md
-  - Components: components/index.md
-  - Quality:
-    - Analysis: quality/analysis.md
+  - Capacidad de Negocio: 
+      - Home: index.md
+      - Reglas de Negocio: business_rules.md
+  - Arquitectura:
+      - Vistas Arquitectonicas: arquitectura/business-capability-architecture.md
+      - Decisiones de Arquitectura: arquitectura/architecture-decision1.md
+  - Calidad: quality.md
 `
           });
 
-          // 3. Documentation files
+          // 3. docs/index.md — structure from AGENTS.md
+          const componentesTableRows = detectedComponents.length > 0
+            ? detectedComponents.slice(0, 8).map(c =>
+                `| ${c.name} |  | Azure DevOps | ${c.description} | _link_ | [![Build Status](#)](#) | ![badge](#) |`
+              ).join('\n')
+            : '| _nombre-componente_ |  | Azure DevOps | _Vista de negocio_ | _link al repo_ | [![Build Status](#)](#) | ![badge](#) |';
+
           generatedFiles.push({
             path: `${basePath}/docs/index.md`,
             content: `# ${input.projectName}
 
+## Introducción
 ${projectDescription}
 
-## Overview
+Información general que informe el propósito de la capacidad de negocio, en qué contextos se usa y cómo soporta los procesos de la organización.
 
-This documentation provides comprehensive technical information about the project architecture, components, and quality attributes.
+## Estado de salud de los atributos de calidad
 
-## Technology Stack
+### Resumen Ejecutivo
 
-${technologies.length > 0 ? technologies.map(t => `- **${t}**`).join('\n') : '*Not detected - provide sourceFiles for analysis*'}
+| Atributo de Calidad | Calificación | Estado |
+|---------------------|:------------:|--------|
+| Experiencia de usuario | ⭐⭐⭐ | _pendiente análisis_ |
+| Resiliencia | ⭐⭐⭐ | _pendiente análisis_ |
+| Desempeño | ⭐⭐⭐ | _pendiente análisis_ |
+| Seguridad | ⭐⭐⭐ | _pendiente análisis_ |
+| Modificabilidad | ⭐⭐⭐ | _pendiente análisis_ |
 
-## Quick Links
+[Ver análisis detallado →](./quality-attributes-analysis.md)
 
-- [Architecture Overview](architecture/overview.md)
-- [Components](components/index.md) ${detectedComponents.length > 0 ? `(${detectedComponents.length} detected)` : ''}
-- [Quality Analysis](quality/analysis.md)
+> ⚠️ Las calificaciones son generadas automáticamente y deben ser revisadas por el equipo técnico.
 
-## Project Information
+## Decisiones de Arquitectura
 
-| Property | Value |
-|----------|-------|
-| Project Name | ${input.projectName} |
-| Site Name | ${input.siteName} |
-| Detected Stack | ${detectedStack} |
-| Components | ${detectedComponents.length} |
-| Knowledge Center URL | [${input.siteName}](https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/) |
+* [Ver decisiones de arquitectura](./adr/01-adr.md)
+
+## Arquitectura
+
+> Aquí coloquemos un diagrama de arquitectura. Usemos el mismo diagrama de la **Vista de Contexto** que se documenta en \`business-capability-architecture.md\`.
+
+### Capacidades referenciadas
+
+**Capacidad de negocio referenciada:** Describa la relación de su capacidad de negocio con la capacidad que está referenciando.
+
+### Capacidad propia
+
+A continuación, se listan los componentes de software que hacen parte del ecosistema del **${input.projectName}**, donde se describe: Componente, interfaz pública (cuando aplique), gestor de código, vista de negocio, repositorio, integración y entrega continua.
+
+#### ${input.projectName}
+
+| Componente | Interfaz Publica | Gestor de Código | Vista de Negocio | Repositorio | Integración Continua | Entrega Continua |
+|------------|------------------|------------------|------------------|-------------|----------------------|------------------|
+${componentesTableRows}
+
+El nombre del componente se usa como parte del sistema de tracing para facilitar las búsquedas y correlacionar información.
+
+Otras interfaces públicas no API, se refiere a documentación de otros mecanismos de integración como bases de datos de integración, archivos y eventos.
+
+Usar shields.io para mostrar los links que aparecen en la parte de arriba.
+`
+          });
+
+          // 4. docs/arquitectura/business-capability-architecture.md
+          const techStack = technologies.length > 0 ? technologies.join(', ') : '_Tecnologías detectadas automáticamente — completar con sourceFiles_';
+          const componentesArqTable = detectedComponents.length > 0
+            ? detectedComponents.slice(0, 8).map(c =>
+                `| ${c.name} | ${technologies[0] || detectedStack} | _versión_ | _infraestructura_ |`
+              ).join('\n')
+            : '| _nombre-componente_ | _tecnología_ | _versión_ | _infraestructura_ |';
+
+          generatedFiles.push({
+            path: `${basePath}/docs/arquitectura/business-capability-architecture.md`,
+            content: `# Arquitectura de Capacidad de Negocio — ${input.projectName}
+
+## Descripción general
+_Máximo 100 palabras. ${projectDescription}_
+
+**Stack detectado:** ${techStack}
 
 ---
 
-*Documentation generated by Satrack MCP Docs Generator*
-`
-          });
+## Drivers de Arquitectura
 
-          generatedFiles.push({
-            path: `${basePath}/docs/architecture/overview.md`,
-            content: `# Architecture Overview
+### Funcionalidades principales
+_Extraer de \`responsabilidad_primaria\` de los metadatos de cada componente._
 
-## Introduction
+### Atributos de calidad priorizados
+_Ver \`docs/quality-attributes-priority.md\` para los atributos priorizados del proyecto._
 
-This document describes the high-level architecture of **${input.projectName}**.
+---
 
-## Detected Stack
+## Vistas de Arquitectura
 
-**Primary Technology:** ${detectedStack}
-
-### Technologies Used
-
-${technologies.length > 0 ? technologies.map(t => `- ${t}`).join('\n') : '*Provide sourceFiles parameter for automatic detection*'}
-
-## System Context
-
-*Describe the system context and external dependencies here.*
-
-## Container Diagram
-
-*Add container/component diagrams here.*
-
-## Key Decisions
-
-*Document important architectural decisions (ADRs).*
-`
-          });
-
-          // Generate component diagram based on detected components
-          const componentDiagramNodes = detectedComponents.length > 0 
-            ? detectedComponents.slice(0, 10).map((c, i) => `    ${String.fromCharCode(65 + i)}[${c.name}]`).join('\n')
-            : '    A[Client] --> B[API Gateway]\n    B --> C[Service]\n    C --> D[Database]';
-
-          generatedFiles.push({
-            path: `${basePath}/docs/architecture/diagrams.md`,
-            content: `# Architecture Diagrams
-
-## Component Diagram
+### Vista de Contexto
+_Descripción contextual SIN tecnologías específicas. Usar términos de negocio (ej: "CRM" no "Salesforce", "bus de mensajería" no "Kafka")._
 
 \`\`\`mermaid
-graph TD
-${componentDiagramNodes}
+%%{init: {'theme':'base', 'themeVariables': { 'primaryColor':'#7b4af1', 'primaryTextColor':'#fff', 'lineColor':'#F8B229', 'secondaryColor':'#006100', 'tertiaryColor':'#fff', 'primaryBorderColor':'#5d2fd8', 'fontSize': '16px'}}}%%
+graph TB
+  subgraph Users
+    U[👤 Usuario]
+  end
+  subgraph System
+    S[⚙️ ${input.projectName}]
+  end
+  subgraph External
+    E[🔗 Sistemas externos]
+  end
+  U --> S
+  S --> E
 \`\`\`
 
-## Detected Components
+### Vista de Contenedores
+_Unidades independientes de despliegue con mecanismos de integración. Basada en los JSON de metadatos._
 
-${detectedComponents.length > 0 
-  ? detectedComponents.map(c => `- **${c.name}** (${c.type}) - ${c.path}`).join('\n')
-  : '*No components detected. Provide sourceFiles for automatic detection.*'}
+### Vista de Despliegue
+**Frameworks y versiones:**
+${technologies.length > 0 ? technologies.map(t => `- ${t}`).join('\n') : '- _Completar con información de metadatos_'}
 
-## Sequence Diagram
+**Pipeline de despliegue:** Azure DevOps — ver \`pipeline/main-azure-pipelines_as_code.yml\`
 
-*Add sequence diagrams for key flows.*
+---
 
-## Deployment Diagram
+## Tabla de Componentes
 
-*Add deployment/infrastructure diagrams.*
+| Componente | Tecnología | Versión | Infraestructura |
+|------------|-----------|---------|-----------------|
+${componentesArqTable}
 `
           });
 
-          // Generate components documentation
-          const componentsTable = detectedComponents.length > 0
-            ? detectedComponents.map(c => `| ${c.name} | ${c.type} | ${c.description} |`).join('\n')
-            : '| *TBD* | *TBD* | *Provide sourceFiles for analysis* |';
-
+          // 5. docs/arquitectura/architecture-decision1.md (ADR placeholder)
           generatedFiles.push({
-            path: `${basePath}/docs/components/index.md`,
-            content: `# Components
+            path: `${basePath}/docs/adr/01-adr.md`,
+            content: `# ADR-01: _Título de la decisión_
 
-## Overview
+## Estado
+_Propuesto / Aceptado / Deprecado_
 
-This section documents the individual components of **${input.projectName}**.
+## Contexto
+_¿Cuál es el problema o necesidad que motivó esta decisión?_
 
-**Detected Stack**: ${detectedStack}
-**Technologies**: ${technologies.length > 0 ? technologies.join(', ') : 'Not detected'}
+## Decisión
+_¿Qué se decidió hacer?_
 
-## Component List
-
-| Component | Type | Description |
-|-----------|------|-------------|
-${componentsTable}
-
-## Adding Component Documentation
-
-To document a component, create a new file in this directory following the naming convention:
-
-\`component-name.md\`
+## Consecuencias
+_¿Cuáles son los efectos positivos y negativos de esta decisión?_
 `
           });
 
+          // 6. docs/business_rules.md
           generatedFiles.push({
-            path: `${basePath}/docs/quality/analysis.md`,
-            content: `# Quality Attributes Analysis
+            path: `${basePath}/docs/business_rules.md`,
+            content: `# Reglas de Negocio — ${input.projectName}
 
-## Overview
+> Las reglas de negocio deben ser completadas manualmente por el arquitecto o líder técnico del proyecto.
+> El agente no puede inferir el "por qué" de las decisiones de negocio — solo el "qué" técnico.
 
-This document analyzes the quality attributes of **${input.projectName}**.
+## Reglas identificadas
 
-## Quality Attributes
+_Documentar las reglas de negocio identificadas a partir de los metadatos y el código fuente._
 
-### Performance
-*Analysis pending*
+| # | Regla | Componente | Notas |
+|---|-------|-----------|-------|
+| 1 | _descripción_ | _componente_ | _notas_ |
+`
+          });
 
-### Security
-*Analysis pending*
+          // 7. docs/quality.md
+          generatedFiles.push({
+            path: `${basePath}/docs/quality.md`,
+            content: `# Calidad — ${input.projectName}
 
-### Maintainability
-*Analysis pending*
+## Escenarios de Calidad
 
-### Scalability
-*Analysis pending*
+_Documentar escenarios concretos para cada atributo de calidad priorizado en \`quality-attributes-priority.md\`._
 
-### Reliability
-*Analysis pending*
+### Desempeño
+| Escenario | Estímulo | Respuesta esperada | Métrica |
+|-----------|----------|-------------------|---------|
+| _nombre_ | _descripción_ | _comportamiento_ | _métrica_ |
 
-## Recommendations
+### Seguridad
+| Escenario | Estímulo | Respuesta esperada | Métrica |
+|-----------|----------|-------------------|---------|
+| _nombre_ | _descripción_ | _comportamiento_ | _métrica_ |
 
-*Recommendations will be added after analysis.*
+### Disponibilidad
+| Escenario | Estímulo | Respuesta esperada | Métrica |
+|-----------|----------|-------------------|---------|
+| _nombre_ | _descripción_ | _comportamiento_ | _métrica_ |
+`
+          });
+
+          // 8. docs/quality-attributes-priority.md
+          generatedFiles.push({
+            path: `${basePath}/docs/quality-attributes-priority.md`,
+            content: `# Priorización de Atributos de Calidad — ${input.projectName}
+
+> Ajustar las prioridades según el contexto real del proyecto.
+> Escala: 1 (baja prioridad) → 5 (crítica).
+
+| Atributo | Prioridad | Descripción |
+|----------|:---------:|-------------|
+| Experiencia de usuario | 3 | Solo aplica para componentes de UI/Frontend |
+| Resiliencia | 4 | Tolerancia a fallos y recuperación |
+| Desempeño | 4 | Tiempos de respuesta y throughput |
+| Consistencia | 3 | Integridad de datos entre componentes |
+| Interoperabilidad | 3 | Compatibilidad con sistemas externos |
+| Modificabilidad | 4 | Facilidad para cambiar el código |
+| Seguridad | 5 | Control de acceso, cifrado, auditoría |
+| Disponibilidad | 4 | Tiempo operativo y SLA |
+| Escalabilidad | 3 | Capacidad de crecer bajo demanda |
+| Portabilidad | 2 | Independencia del entorno de ejecución |
+`
+          });
+
+          // 9. docs/quality-attributes-analysis.md
+          generatedFiles.push({
+            path: `${basePath}/docs/quality-attributes-analysis.md`,
+            content: `# Análisis Detallado de Atributos de Calidad — ${input.projectName}
+
+> ⚠️ Este análisis es generado automáticamente a partir de los metadatos.
+> Debe ser revisado y validado por el arquitecto o líder técnico del proyecto.
+
+## Metodología
+Calificación de 1 a 5 (5 = mayor cumplimiento) basada en los archivos JSON de \`metadatos_repo/\` y el código fuente.
+
+---
+
+${['Experiencia de usuario', 'Resiliencia', 'Desempeño', 'Consistencia', 'Interoperabilidad', 'Modificabilidad', 'Seguridad', 'Disponibilidad', 'Escalabilidad'].map(attr => `## ${attr}
+
+**Calificación:** ⭐⭐⭐ (3/5) — _pendiente revisión_
+
+**Justificación:** _Completar con análisis basado en metadatos y código fuente._
+
+**Áreas de mejora:**
+- _ítem 1_
+- _ítem 2_
+
+**Componentes evaluados:** _${detectedComponents.length > 0 ? detectedComponents.slice(0, 3).map(c => c.name).join(', ') : 'completar'}_
+
+---`).join('\n\n')}
+`
+          });
+
+          // 10. metadatos_repo placeholder
+          generatedFiles.push({
+            path: `${basePath}/metadatos_repo/.gitkeep`,
+            content: `# Coloca aquí los archivos JSON de metadata de cada componente.
+# Formato esperado: {nombre-componente}.json
+# Ver doc-autogen-resources/referencia-metadata/ESQUEMA_METADATOS_ESTANDAR.md para el esquema.
 `
           });
 
