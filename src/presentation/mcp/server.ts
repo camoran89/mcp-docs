@@ -1332,20 +1332,20 @@ ${['Experiencia de usuario', 'Resiliencia', 'Desempeño', 'Consistencia', 'Inter
 
           // --- Generate files ---
 
-          // 1. Pipeline
+          // 1. Pipeline — aligned with base repo structure
           generatedFiles.push({
             path: `${basePath}/pipeline/vars-azure-pipeline.yml`,
-            content: `# Azure Pipeline Variables\nvariables:\n  ProjectName: '${input.architectureName}'\n  SiteName: '${input.siteName}'\n  Storage: 'knowledgecentersatrack'\n  AzureSubscription: 'knowledge-center'\n`,
+            content: `variables:\n  ProjectName: '${input.architectureName}'\n  SiteName: '${input.siteName}'\n  Storage: 'knowledgecentersatrack'\n  AzureSubscription: 'knowledge-center'\n`,
           });
 
           generatedFiles.push({
-            path: `${basePath}/pipeline/pipeline.yml`,
-            content: `name: $(Date:yyyyMMdd)$(Rev:.r)\n\ntrigger:\n  branches:\n    include:\n      - main\n      - master\n\nresources:\n  - repo: self\n\nextends:\n  template: deployment.yml\n`,
+            path: `${basePath}/pipeline/main-azure-pipelines_as_code.yml`,
+            content: `trigger:\n- master\n\nvariables:\n- template: vars-azure-pipeline.yml\n\nstages: \n\n- stage:\n  displayName: Building MkDoc Site  \n  jobs:\n  - job:\n    pool:\n     name: 'Azure Pipelines'\n     vmImage: 'windows-latest'\n    steps:\n    - template: 'template-mkdocs-pipeline_build.yml'\n`,
           });
 
           generatedFiles.push({
-            path: `${basePath}/pipeline/deployment.yml`,
-            content: `trigger:\n  branches:\n    include:\n      - main\n      - master\n\npool:\n  vmImage: 'ubuntu-latest'\n\nvariables:\n  - template: vars-azure-pipeline.yml\n\nstages:\n  - stage: Build\n    displayName: 'Build MkDocs Site'\n    jobs:\n      - job: BuildJob\n        steps:\n          - task: UsePythonVersion@0\n            inputs:\n              versionSpec: '3.x'\n          - script: pip install mkdocs mkdocs-material\n            displayName: 'Install MkDocs'\n          - script: mkdocs build\n            displayName: 'Build site'\n          - task: PublishPipelineArtifact@1\n            inputs:\n              targetPath: '$(System.DefaultWorkingDirectory)/site'\n              artifact: 'documentation'\n  - stage: Deploy\n    dependsOn: Build\n    condition: succeeded()\n    jobs:\n      - deployment: DeployJob\n        environment: 'knowledge-center'\n        strategy:\n          runOnce:\n            deploy:\n              steps:\n                - task: DownloadPipelineArtifact@2\n                  inputs:\n                    artifactName: 'documentation'\n                    path: '$(Pipeline.Workspace)/site'\n                - task: AzureCLI@2\n                  inputs:\n                    azureSubscription: '$(AzureSubscription)'\n                    scriptType: 'bash'\n                    inlineScript: |\n                      az storage blob upload-batch \\\\\n                        --account-name $(Storage) \\\\\n                        --destination '\\$web/$(SiteName)' \\\\\n                        --source '$(Pipeline.Workspace)/site' \\\\\n                        --overwrite true\n`,
+            path: `${basePath}/pipeline/template-mkdocs-pipeline_build.yml`,
+            content: `steps:\n\n- script: |\n   pip install mkdocs\n   pip install mkdocs-material\n  displayName: 'Install MkDocs on the agent'\n\n- bash: |\n   echo "\n   \n   theme: \n     name: material\n     palette:\n       primary: indigo\n       accent: yellow    \n     icon:\n       logo: material/radar\n     language: es" >>mkdocs.yml\n   cat mkdocs.yml\n  displayName: 'Add theme options'\n\n- script: 'mkdocs build'\n  displayName: 'Build MkDocs Site'\n\n- task: AzureCLI@2\n  displayName: 'Publish to Azure Storage'\n  inputs:\n    azureSubscription: '\$(AzureSubscription)'\n    scriptType: 'bash'\n    scriptLocation: 'inlineScript'\n    inlineScript: |\n      az storage blob upload-batch \\\n      --account-name '\$(Storage)' \\\n      --auth-mode login \\\n      --destination '\$web/\$(SiteName)' \\\n      --source site \\\n      --overwrite true\n`,
           });
 
           // 2. MkDocs config with nav per project
@@ -1355,7 +1355,7 @@ ${['Experiencia de usuario', 'Resiliencia', 'Desempeño', 'Consistencia', 'Inter
 
           generatedFiles.push({
             path: `${basePath}/mkdocs.yml`,
-            content: `site_name: ${input.architectureName}\nsite_url: https://knowledgecentersatrack.z20.web.core.windows.net/${input.siteName}/\nsite_description: Architecture documentation for ${input.architectureName}\nsite_author: Satrack\n\ntheme:\n  name: material\n  language: es\n  palette:\n    - scheme: default\n      primary: blue\n      accent: light blue\n      toggle:\n        icon: material/brightness-7\n        name: Switch to dark mode\n    - scheme: slate\n      primary: blue\n      accent: light blue\n      toggle:\n        icon: material/brightness-4\n        name: Switch to light mode\n  features:\n    - navigation.tabs\n    - navigation.sections\n    - navigation.expand\n    - search.highlight\n    - content.code.copy\n\nmarkdown_extensions:\n  - pymdownx.highlight\n  - pymdownx.superfences\n  - admonition\n  - tables\n  - toc:\n      permalink: true\n\nnav:\n  - Home: index.md\n  - Architecture:\n    - Overview: architecture/overview.md\n    - System Diagram: architecture/system-diagram.md\n    - Integration Map: architecture/integration-map.md\n  - Projects:\n${projectNavItems}\n  - Quality:\n    - Analysis: quality/analysis.md\n`,
+            content: `theme:\n  name: 'material'\nsite_name: ${input.architectureName}\nnav:\n  - Capacidad de Negocio: \n      - Home: index.md\n  - Arquitectura:\n      - Diagrama del Sistema: architecture/system-diagram.md\n      - Mapa de Integraciones: architecture/integration-map.md\n      - Vistas Arquitectonicas: architecture/overview.md\n      - Decisiones de Arquitectura: adr/01-adr.md\n  - Proyectos:\n${projectNavItems}\n  - Calidad: quality/analysis.md\n`,
           });
 
           // 3. Index page
