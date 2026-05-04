@@ -1332,20 +1332,30 @@ ${['Experiencia de usuario', 'Resiliencia', 'Desempeño', 'Consistencia', 'Inter
 
           // --- Generate files ---
 
-          // 1. Pipeline — aligned with base repo structure
+          // 1. Pipeline — generated at repo root so Azure DevOps can discover it.
           generatedFiles.push({
-            path: `${basePath}/pipeline/vars-azure-pipeline.yml`,
+            path: `${input.outputPath}/azure-pipelines.yml`,
+            content: `trigger:\n- master\n\nvariables:\n- template: pipeline/vars-azure-pipeline.yml\n\nstages: \n\n- stage:\n  displayName: Building MkDoc Site  \n  jobs:\n  - job:\n    pool:\n     name: 'Azure Pipelines'\n     vmImage: 'windows-latest'\n    steps:\n    - template: 'pipeline/template-mkdocs-pipeline_build.yml'\n`,
+          });
+
+          generatedFiles.push({
+            path: `${input.outputPath}/pipeline.yaml`,
+            content: `trigger:\n- master\n\nvariables:\n- template: pipeline/vars-azure-pipeline.yml\n\nstages: \n\n- stage:\n  displayName: Building MkDoc Site  \n  jobs:\n  - job:\n    pool:\n     name: 'Azure Pipelines'\n     vmImage: 'windows-latest'\n    steps:\n    - template: 'pipeline/template-mkdocs-pipeline_build.yml'\n`,
+          });
+
+          generatedFiles.push({
+            path: `${input.outputPath}/pipeline/vars-azure-pipeline.yml`,
             content: `variables:\n  ProjectName: '${input.architectureName}'\n  SiteName: '${input.siteName}'\n  Storage: 'knowledgecentersatrack'\n  AzureSubscription: 'knowledge-center'\n`,
           });
 
           generatedFiles.push({
-            path: `${basePath}/pipeline/main-azure-pipelines_as_code.yml`,
+            path: `${input.outputPath}/pipeline/main-azure-pipelines_as_code.yml`,
             content: `trigger:\n- master\n\nvariables:\n- template: vars-azure-pipeline.yml\n\nstages: \n\n- stage:\n  displayName: Building MkDoc Site  \n  jobs:\n  - job:\n    pool:\n     name: 'Azure Pipelines'\n     vmImage: 'windows-latest'\n    steps:\n    - template: 'template-mkdocs-pipeline_build.yml'\n`,
           });
 
           generatedFiles.push({
-            path: `${basePath}/pipeline/template-mkdocs-pipeline_build.yml`,
-            content: `steps:\n\n- script: |\n   pip install mkdocs\n   pip install mkdocs-material\n  displayName: 'Install MkDocs on the agent'\n\n- bash: |\n   echo "\n   \n   theme: \n     name: material\n     palette:\n       primary: indigo\n       accent: yellow    \n     icon:\n       logo: material/radar\n     language: es" >>mkdocs.yml\n   cat mkdocs.yml\n  displayName: 'Add theme options'\n\n- script: 'mkdocs build'\n  displayName: 'Build MkDocs Site'\n\n- task: AzureCLI@2\n  displayName: 'Publish to Azure Storage'\n  inputs:\n    azureSubscription: '\$(AzureSubscription)'\n    scriptType: 'bash'\n    scriptLocation: 'inlineScript'\n    inlineScript: |\n      az storage blob upload-batch \\\n      --account-name '\$(Storage)' \\\n      --auth-mode login \\\n      --destination '\$web/\$(SiteName)' \\\n      --source site \\\n      --overwrite true\n`,
+            path: `${input.outputPath}/pipeline/template-mkdocs-pipeline_build.yml`,
+            content: `steps:\n\n- script: |\n   pip install mkdocs\n   pip install mkdocs-material\n  displayName: 'Install MkDocs on the agent'\n\n- bash: |\n   cat ${input.architectureName}/mkdocs.yml\n  displayName: 'Show MkDocs config'\n\n- script: 'mkdocs build -f ${input.architectureName}/mkdocs.yml --site-dir site'\n  displayName: 'Build MkDocs Site'\n\n- task: AzureCLI@2\n  displayName: 'Publish to Azure Storage'\n  inputs:\n    azureSubscription: '\$(AzureSubscription)'\n    scriptType: 'bash'\n    scriptLocation: 'inlineScript'\n    inlineScript: |\n      set -e\n      if az storage blob upload-batch \\\n        --account-name '\$(Storage)' \\\n        --auth-mode login \\\n        --destination '\$web/\$(SiteName)' \\\n        --source ${input.architectureName}/site \\\n        --overwrite true; then\n        echo "Publish completed with Azure AD login auth"\n      else\n        echo "Login auth failed; retrying with account key auth"\n        az storage blob upload-batch \\\n          --account-name '\$(Storage)' \\\n          --auth-mode key \\\n          --destination '\$web/\$(SiteName)' \\\n          --source ${input.architectureName}/site \\\n          --overwrite true\n      fi\n`,
           });
 
           // 2. MkDocs config with nav per project

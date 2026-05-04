@@ -185,9 +185,20 @@ export class AzureStorageService {
   }> {
     try {
       const destination = `$web/${siteName}`;
-      const command = `az storage blob upload-batch --account-name "${this.storageAccount}" --auth-mode login --destination "${destination}" --source "${siteFolder}" --overwrite true --output json`;
-      
-      const { stdout, stderr } = await execAsync(command);
+      let stdout = '';
+      let stderr = '';
+
+      try {
+        const loginCommand = `az storage blob upload-batch --account-name "${this.storageAccount}" --auth-mode login --destination "${destination}" --source "${siteFolder}" --overwrite true --output json`;
+        const loginResult = await execAsync(loginCommand);
+        stdout = loginResult.stdout;
+        stderr = loginResult.stderr;
+      } catch (loginError) {
+        const keyCommand = `az storage blob upload-batch --account-name "${this.storageAccount}" --auth-mode key --destination "${destination}" --source "${siteFolder}" --overwrite true --output json`;
+        const keyResult = await execAsync(keyCommand);
+        stdout = keyResult.stdout;
+        stderr = keyResult.stderr;
+      }
       
       if (stderr && !stderr.includes('WARNING')) {
         throw new Error(`Azure CLI error: ${stderr}`);

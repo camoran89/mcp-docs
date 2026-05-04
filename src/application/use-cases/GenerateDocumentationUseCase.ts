@@ -817,6 +817,34 @@ extends:
       pipelineOutputPath.join('pipeline.yml').value,
       pipelineContent,
     );
+
+    const rootPipelineContent = `# Main pipeline configuration
+# Entry point for Azure DevOps Pipeline
+
+name: $(Date:yyyyMMdd)$(Rev:.r)
+
+trigger:
+  branches:
+    include:
+      - main
+      - master
+
+resources:
+  - repo: self
+
+extends:
+  template: pipeline/deployment.yml
+`;
+
+    await this.fileService.writeFile(
+      outputPath.join('azure-pipelines.yml').value,
+      rootPipelineContent,
+    );
+
+    await this.fileService.writeFile(
+      outputPath.join('pipeline.yaml').value,
+      rootPipelineContent,
+    );
   }
 }
 
