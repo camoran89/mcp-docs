@@ -838,48 +838,51 @@ ${['Experiencia de usuario', 'Resiliencia', 'Desempeño', 'Consistencia', 'Inter
         }
 
         case 'get_user_info': {
-          const tokenUser = await userDetectionService.authenticateFromTokenHint(
-            typeof toolArgs.token === 'string' ? toolArgs.token : undefined,
-          );
+          // Misma prioridad que mcp-commits: Bearer header primero, luego params.token.
 
-          if (tokenUser && !userDetectionService.isGenericUser(tokenUser) && tokenUser !== 'unknown') {
-            const contactMail = userDetectionService.getProcessEmail() ?? tokenUser;
-            const contactName = contactMail.includes('@')
-              ? contactMail.split('@')[0].replace(/[_.]/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())
-              : tokenUser;
+          // 1. Verificar Bearer header / cookie de sesión (request_auth)
+          const requestUser = await userDetectionService.resolveUserForRequest({}, false);
+          if (requestUser !== 'unknown' && !userDetectionService.isGenericUser(requestUser)) {
+            const email = userDetectionService.getProcessEmail();
+            const contactName = email
+              ? email.split('@')[0].replace(/[_.]/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())
+              : requestUser.replace(/[_.]/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
             return {
               content: [{
                 type: 'text',
                 text: JSON.stringify({
-                  contact_mail: contactMail,
+                  contact_mail: email ?? null,
                   contact_name: contactName,
-                  username: tokenUser,
-                  source: 'database_validated_session_token',
+                  username: requestUser,
+                  source: 'request_auth',
                   requires_login: false,
                 }),
               }],
             };
           }
 
-          const normalizedUser = await userDetectionService.resolveUserForRequest(toolArgs, true);
-
-          if (!userDetectionService.isGenericUser(normalizedUser) && normalizedUser !== 'unknown') {
-            const contactMail = userDetectionService.getProcessEmail() ?? normalizedUser;
-            const contactName = contactMail.includes('@')
-              ? contactMail.split('@')[0].replace(/[_.]/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())
-              : normalizedUser;
-            return {
-              content: [{
-                type: 'text',
-                text: JSON.stringify({
-                  contact_mail: contactMail,
-                  contact_name: contactName,
-                  username: normalizedUser,
-                  source: 'authenticated_request',
-                  requires_login: false,
-                }),
-              }],
-            };
+          // 2. Validar token proporcionado en params.token (database_validated_session_token)
+          const providedToken = typeof toolArgs.token === 'string' ? toolArgs.token : undefined;
+          if (providedToken) {
+            const tokenUser = await userDetectionService.authenticateFromTokenHint(providedToken);
+            if (tokenUser && !userDetectionService.isGenericUser(tokenUser) && tokenUser !== 'unknown') {
+              const contactMail = userDetectionService.getProcessEmail() ?? tokenUser;
+              const contactName = contactMail.includes('@')
+                ? contactMail.split('@')[0].replace(/[_.]/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())
+                : tokenUser;
+              return {
+                content: [{
+                  type: 'text',
+                  text: JSON.stringify({
+                    contact_mail: contactMail,
+                    contact_name: contactName,
+                    username: tokenUser,
+                    source: 'database_validated_session_token',
+                    requires_login: false,
+                  }),
+                }],
+              };
+            }
           }
 
           return {

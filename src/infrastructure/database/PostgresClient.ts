@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
 import * as queries from './sql-queries.js';
+import { ensureSchema } from './ensure-schema.js';
+import { isConnectionError } from './connection-error.js';
 
 /**
  * PostgreSQL client for validation reports
@@ -12,90 +14,55 @@ export class PostgresClient {
   private pool: Pool | null = null;
   private dsn: string | undefined;
   private enabled: boolean;
-  private connected: boolean = false;
-  private connectionAttempts: number = 0;
-  private maxConnectionAttempts: number = 3;
 
   constructor() {
     this.dsn = process.env.POSTGRES_DSN;
     this.enabled = Boolean(this.dsn);
+    if (!this.enabled) {
+      console.log('⚠️  PostgreSQL not configured (POSTGRES_DSN not set)');
+    } else {
+      console.log('✅ PostgreSQL habilitado — DSN configurado');
+    }
   }
 
-  /**
-   * Initialize connection pool and ensure schema exists
-   * Following async patterns from mcp-create-projects reference
-   */
   async connect(): Promise<void> {
-    if (!this.enabled || !this.dsn) {
-      console.log('⚠️  PostgreSQL not configured (POSTGRES_DSN not set)');
-      return;
-    }
+    if (!this.enabled || !this.dsn) return;
+    if (this.pool) return;  // pool ya creado; pg maneja reconexiones internamente
 
-    // If already connected, don't retry
-    if (this.connected && this.pool) {
-      return;
-    }
+    console.log('🔌 Conectando a PostgreSQL...');
+    try {
+      this.pool = new Pool({
+        connectionString: this.dsn,
+        min: 1,
+        max: 5,
+        connectionTimeoutMillis: 10000,
+        idleTimeoutMillis: 60000,
+        statement_timeout: 30000,
+        query_timeout: 30000,
+      });
 
-    while (this.connectionAttempts < this.maxConnectionAttempts && !this.connected) {
+      // Solo logear errores idle; el pool se reconecta automáticamente.
+      this.pool.on('error', (err) => {
+        console.error('⚠️  pg pool idle client error (non-fatal):', err.message);
+      });
+
+      // Verificar conectividad
+      const client = await this.pool.connect();
       try {
-        this.connectionAttempts++;
-        console.log(`🔌 Attempting PostgreSQL connection (${this.connectionAttempts}/${this.maxConnectionAttempts})`);
-
-        this.pool = new Pool({
-          connectionString: this.dsn,
-          min: 2,
-          max: 10,
-          connectionTimeoutMillis: 15000,
-          idleTimeoutMillis: 60000,
-          statement_timeout: 30000,
-          query_timeout: 30000,
-        });
-
-        // Prevent unhandled 'error' events from crashing the process when
-        // an idle client loses its connection (e.g. ECONNRESET / network blip).
-        this.pool.on('error', (err) => {
-          console.error('⚠️  pg pool idle client error (non-fatal):', err.message);
-          this.connected = false;
-        });
-
-        // Test connection with timeout
-        const client = await this.pool.connect();
-        try {
-          await client.query('SELECT 1');
-          console.log('✅ PostgreSQL connection test successful');
-          this.connected = true;
-        } finally {
-          client.release();
-        }
-
-        await this.ensureSchema();
-        console.log(`✅ PostgreSQL connected and schema ready (pool: min=2, max=10)`);
-        return;
-
-      } catch (error) {
-        console.error(`⚠️  PostgreSQL connection attempt ${this.connectionAttempts} failed:`, error);
-        
-        if (this.pool) {
-          try {
-            await this.pool.end();
-          } catch (closeError) {
-            console.error('Error closing failed pool:', closeError);
-          }
-          this.pool = null;
-        }
-
-        if (this.connectionAttempts >= this.maxConnectionAttempts) {
-          console.error('⚠️  All PostgreSQL connection attempts failed. Database operations disabled.');
-          this.enabled = false;
-          this.connected = false;
-          return;
-        }
-
-        // Wait before next attempt (exponential backoff)
-        const waitTime = Math.min(1000 * Math.pow(2, this.connectionAttempts - 1), 10000);
-        console.log(`⏳ Waiting ${waitTime}ms before next connection attempt...`);
-        await new Promise(resolve => setTimeout(resolve, waitTime));
+        await client.query('SELECT 1');
+        console.log('✅ PostgreSQL conectado y pool listo');
+      } finally {
+        client.release();
       }
+
+      await ensureSchema(this.pool!);
+    } catch (error) {
+      console.error('❌ PostgreSQL connection failed:', error);
+      if (this.pool) {
+        await this.pool.end().catch(() => undefined);
+        this.pool = null;
+      }
+      this.enabled = false;
     }
   }
 
@@ -107,66 +74,9 @@ export class PostgresClient {
       try {
         await this.pool.end();
         this.pool = null;
-        this.connected = false;
-        this.connectionAttempts = 0;
         console.log('PostgreSQL connection closed');
       } catch (error) {
         console.error('Error closing PostgreSQL connection:', error);
-      }
-    }
-  }
-
-  /**
-   * Ensure database schema exists (tables, indexes, extensions)
-   * Enhanced error handling and detailed logging
-   */
-  private async ensureSchema(): Promise<void> {
-    if (!this.pool) {
-      throw new Error('Pool not initialized');
-    }
-
-    let client: PoolClient | null = null;
-    try {
-      console.log('🏗️  Setting up database schema...');
-      client = await this.pool.connect();
-
-      // Execute schema setup statements with individual error handling
-      const schemaSteps = [
-        { name: 'UUID Extension', query: queries.CREATE_UUID_EXTENSION },
-        { name: 'validation_reports table', query: queries.CREATE_VALIDATION_REPORTS_TABLE },
-        { name: 'timestamp index', query: queries.CREATE_INDEX_TIMESTAMP },
-        { name: 'user index', query: queries.CREATE_INDEX_USER },
-        { name: 'project index', query: queries.CREATE_INDEX_PROJECT },
-        { name: 'mcp_name index', query: queries.CREATE_INDEX_MCP_NAME },
-        { name: 'report stack index', query: queries.CREATE_INDEX_REPORT_STACK },
-        { name: 'analysis type index', query: queries.CREATE_INDEX_ANALYSIS_TYPE },
-        { name: 'mcp_sessions table', query: queries.CREATE_SESSIONS_TABLE },
-        { name: 'mcp_user_sessions table', query: queries.CREATE_USER_SESSIONS_TABLE },
-        { name: 'user sessions validated column', query: queries.ALTER_USER_SESSIONS_ADD_VALIDATED },
-        { name: 'user sessions email index', query: queries.CREATE_INDEX_USER_SESSIONS_EMAIL },
-        { name: 'user sessions token index', query: queries.CREATE_INDEX_USER_SESSIONS_TOKEN },
-        { name: 'mcp_api_keys table', query: queries.CREATE_API_KEYS_TABLE },
-        { name: 'api keys email index', query: queries.CREATE_INDEX_API_KEYS_EMAIL },
-        { name: 'api keys key index', query: queries.CREATE_INDEX_API_KEYS_KEY },
-      ];
-
-      for (const step of schemaSteps) {
-        try {
-          await client.query(step.query);
-          console.log(`  ✅ ${step.name} ready`);
-        } catch (error) {
-          console.error(`  ⚠️  Failed to setup ${step.name}:`, error);
-          // Continue with other steps even if one fails
-        }
-      }
-
-      console.log('✅ Database schema setup completed');
-    } catch (error) {
-      console.error('⚠️  PostgreSQL schema setup failed:', error);
-      throw error;
-    } finally {
-      if (client) {
-        client.release();
       }
     }
   }
@@ -176,7 +86,7 @@ export class PostgresClient {
    * Called after a successful Azure AD login.
    */
   async storeSession(email: string, displayName: string): Promise<void> {
-    if (!this.enabled || !this.pool || !this.connected) return;
+    if (!this.enabled || !this.pool) return;
     let client: PoolClient | null = null;
     try {
       client = await this.pool.connect();
@@ -193,7 +103,7 @@ export class PostgresClient {
    * Used as fallback when in-memory / tmpfile session is lost after pod restart.
    */
   async getLatestValidatedSession(): Promise<string | null> {
-    if (!this.enabled || !this.pool || !this.connected) return null;
+    if (!this.enabled || !this.pool) return null;
     let client: PoolClient | null = null;
     try {
       client = await this.pool.connect();
@@ -211,7 +121,7 @@ export class PostgresClient {
    * Used as auth-gate fallback when no Bearer token is present in request headers.
    */
   async getLatestSession(): Promise<string | null> {
-    if (!this.enabled || !this.pool || !this.connected) return null;
+    if (!this.enabled || !this.pool) return null;
     let client: PoolClient | null = null;
     try {
       client = await this.pool.connect();
@@ -225,7 +135,7 @@ export class PostgresClient {
     }
   }
   async createUserSession(email: string, displayName: string, token: string): Promise<string | null> {
-    if (!this.enabled || !this.pool || !this.connected) return null;
+    if (!this.enabled || !this.pool) return null;
     let client: PoolClient | null = null;
     try {
       client = await this.pool.connect();
@@ -241,7 +151,7 @@ export class PostgresClient {
   }
 
   async logoutUserSession(token: string): Promise<void> {
-    if (!this.enabled || !this.pool || !this.connected) return;
+    if (!this.enabled || !this.pool) return;
     let client: PoolClient | null = null;
     try {
       client = await this.pool.connect();
@@ -254,7 +164,7 @@ export class PostgresClient {
   }
 
   async resolveLatestUserSessionToken(token: string): Promise<{ email: string; displayName: string } | null> {
-    if (!this.enabled || !this.pool || !this.connected || !token) return null;
+    if (!this.enabled || !this.pool || !token) return null;
     let client: PoolClient | null = null;
     try {
       client = await this.pool.connect();
@@ -271,7 +181,7 @@ export class PostgresClient {
   }
 
   async validateLatestUserSessionToken(token: string): Promise<{ email: string; displayName: string } | null> {
-    if (!this.enabled || !this.pool || !this.connected || !token) return null;
+    if (!this.enabled || !this.pool || !token) return null;
     let client: PoolClient | null = null;
     try {
       client = await this.pool.connect();
@@ -287,7 +197,7 @@ export class PostgresClient {
     }
   }
   async createOrGetApiKey(email: string, displayName: string): Promise<string | null> {
-    if (!this.enabled || !this.pool || !this.connected) return null;
+    if (!this.enabled || !this.pool) return null;
     let client: PoolClient | null = null;
     try {
       client = await this.pool.connect();
@@ -308,7 +218,7 @@ export class PostgresClient {
   }
 
   async resolveApiKey(token: string): Promise<string | null> {
-    if (!this.enabled || !this.pool || !this.connected) return null;
+    if (!this.enabled || !this.pool) return null;
     let client: PoolClient | null = null;
     try {
       client = await this.pool.connect();
@@ -335,7 +245,7 @@ export class PostgresClient {
     analysisType?: string;
     report: Record<string, any>;
   }): Promise<string | null> {
-    if (!this.enabled || !this.pool || !this.connected) {
+    if (!this.enabled || !this.pool) {
       console.log('⚠️  Database not available for report insertion');
       return null;
     }
@@ -382,13 +292,6 @@ export class PostgresClient {
     } catch (error) {
       const duration = Date.now() - startTime;
       console.error(`⚠️  Failed to insert report (${duration}ms):`, error);
-      
-      // Try to reconnect if it's a connection error
-      if (this.isConnectionError(error as Error)) {
-        console.log('🔄 Connection error detected, marking for reconnection');
-        this.connected = false;
-      }
-
       return null;
     } finally {
       if (client) {
@@ -401,24 +304,7 @@ export class PostgresClient {
    * Check if PostgreSQL is enabled and connected
    */
   isEnabled(): boolean {
-    return this.enabled && this.connected && this.pool !== null;
-  }
-
-  /**
-   * Check if error is a connection-related error that requires reconnection
-   */
-  private isConnectionError(error: Error): boolean {
-    const connectionErrorCodes = [
-      'ECONNREFUSED',
-      'ENOTFOUND', 
-      'ECONNRESET',
-      'ETIMEDOUT',
-      'EHOSTUNREACH'
-    ];
-
-    return connectionErrorCodes.some(code => error.message.includes(code)) ||
-           error.message.includes('Connection terminated') ||
-           error.message.includes('server closed the connection');
+    return this.enabled && this.pool !== null;
   }
 
   /**
@@ -428,18 +314,13 @@ export class PostgresClient {
     totalConnections: number;
     idleConnections: number;
     waitingConnections: number;
-    connected: boolean;
     enabled: boolean;
   } | null {
-    if (!this.pool) {
-      return null;
-    }
-
+    if (!this.pool) return null;
     return {
       totalConnections: this.pool.totalCount,
       idleConnections: this.pool.idleCount,
       waitingConnections: this.pool.waitingCount,
-      connected: this.connected,
       enabled: this.enabled,
     };
   }
@@ -448,7 +329,7 @@ export class PostgresClient {
    * Execute a health check query to verify connection
    */
   async healthCheck(): Promise<boolean> {
-    if (!this.enabled || !this.pool || !this.connected) {
+    if (!this.enabled || !this.pool) {
       return false;
     }
 
@@ -459,9 +340,6 @@ export class PostgresClient {
       return true;
     } catch (error) {
       console.error('Database health check failed:', error);
-      if (this.isConnectionError(error as Error)) {
-        this.connected = false;
-      }
       return false;
     } finally {
       if (client) {

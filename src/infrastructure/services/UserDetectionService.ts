@@ -138,6 +138,13 @@ export class UserDetectionService {
     void toolArgs;
     void strict;
 
+    // Garantizar que el pool esté activo antes de hacer queries (igual a authenticateFromTokenHint).
+    try {
+      await this.db.connect();
+    } catch {
+      // no-op: si falla, las queries retornan null y se cae al fallback.
+    }
+
     const authorization = this._currentAuthHeader;
     // Accept both "Bearer sk-..." and bare "sk-..." in Authorization header
     let rawToken = '';
